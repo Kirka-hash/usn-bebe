@@ -36,10 +36,15 @@ export interface Tournament {
   entryCounts?: [string, string, string, string];
   /** Блоки доступности судей (создаются организатором в Django Admin) */
   availabilityBlocks: AvailabilityBlock[];
+  /** Расписание для сохранённых заявок, включая заполненные слоты */
+  allAvailabilityBlocks?: AvailabilityBlock[];
+  games?: { id: string; start: string; end?: string | null; title?: string | null }[];
   players: TournamentPlayer[];
 }
 
 export interface AvailabilityBlock {
+  start?: string;
+  end?: string;
   id: string;
   /** «21.03 06:00–08:30» */
   time: string;

@@ -12,13 +12,6 @@
   width: 100%;
 }
 
-.availYes {
-  font-size: var(--text-12);
-  line-height: var(--leading-body);
-  color: var(--color-ink);
-  width: 100%;
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;

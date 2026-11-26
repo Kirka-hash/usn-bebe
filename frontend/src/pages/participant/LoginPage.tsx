@@ -12,7 +12,7 @@ const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~\-]+@[a-z0-9.-]+\.[a-z0-9-]+$/i;
 
 /**
  * U2 · Вход / регистрация на платформе.
- * Новый email → создаём аккаунт: обязательны Фамилия и Имя.
+ * Вход по почте и одноразовому коду.
  * После входа возвращаем на турнир, с которого пришёл пользователь (?next=).
  */
 export function LoginPage() {
@@ -21,8 +21,6 @@ export function LoginPage() {
   const review = tournaments.some(t => t.reviewDemo);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [firstName, setFirstName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -46,7 +44,7 @@ export function LoginPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      await login(email.trim(), code.trim(), lastName, firstName);
+      await login(email.trim(), code.trim());
       const params = new URLSearchParams(window.location.search);
       const next = params.get('next');
       navigate(next && next.startsWith('/') ? next : '/my-tournaments', { replace: true });
@@ -84,23 +82,6 @@ export function LoginPage() {
           <Note variant="info">Код отправлен на {email}. На демосервере письмо выводится в лог бэкенда.</Note>
           <Field label="Код из письма" name="code" autoComplete="one-time-code" mark
             value={code} onChange={setCode} error={fieldErrors.code} />
-          <Note variant="info">Если аккаунт новый, укажите имя и фамилию. Остальные данные заполните в профиле.</Note>
-          <Field
-            label="Фамилия"
-            name="lastName"
-            autoComplete="family-name"
-            value={lastName}
-            onChange={setLastName}
-            error={fieldErrors.lastName}
-          />
-          <Field
-            label="Имя"
-            name="firstName"
-            autoComplete="given-name"
-            value={firstName}
-            onChange={setFirstName}
-            error={fieldErrors.firstName}
-          />
           <div className={styles.actions}>
             <Button onClick={handleSubmit} disabled={submitting} arrow>
               {submitting ? 'Проверяем…' : 'Войти'}

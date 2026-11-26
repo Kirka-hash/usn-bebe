@@ -72,3 +72,26 @@ def test_anonymizer_removes_pd():
     assert "Иванов" not in text and "@mail" not in text and "@ivanov" not in text
     assert tok in text
     assert a.restore(tok) == "Иванов Пётр"
+
+def test_versatile_judge_fills_collegium_without_a_specialist():
+    versatile = JudgeCandidate(judge_id="flexible", scores={H: 3, S: 3})
+    pool = [
+        versatile,
+        *(JudgeCandidate(judge_id=f"h-{i}", scores={H: 2}) for i in range(3)),
+        *(JudgeCandidate(judge_id=f"s-{i}", scores={S: 3}) for i in range(2)),
+        *(JudgeCandidate(judge_id=f"o-{i}", scores={O: 3}) for i in range(3)),
+    ]
+    proposal = propose_panel(pool, 9, 0)
+    assert proposal.complete
+    assert next(item.collegium for item in proposal.assignments if item.judge_id == "flexible") == S
+
+
+def test_common_reserve_qualifies_for_each_collegium():
+    specialists = [
+        JudgeCandidate(judge_id=f"{college}-{i}", scores={college: 3})
+        for college in (H, S, O) for i in range(3)
+    ]
+    assert propose_panel(specialists, 9, 1).reserve_missing == 1
+    proposal = propose_panel([*specialists, judge(10, 2, 2, 2)], 9, 1)
+    assert proposal.complete and proposal.reserve == ["JUDGE_010"]
+    assert proposal.reserve_missing == 0

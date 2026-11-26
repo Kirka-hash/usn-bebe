@@ -1,215 +1,249 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { Application } from '@/types';
-import { JUDGE_AVAILABILITY, JUDGE_ROSTER } from '@/data/mock';
-import { blockWord } from '@/utils/judges';
+import { COLLEGE_SHORT, JUDGE_SCORES, STATUS_LABELS } from '@/data/mock';
+import type { Application, Tournament } from '@/types';
+import { avgScore } from '@/utils/judges';
 import { Screen, ScreenHeader } from '@/components/ui/Screen';
+import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Chip';
 import { Note } from '@/components/ui/Note';
-import { OrganizerTabs } from './OrganizerTabs';
+import { DataTable } from '@/components/ui/DataTable';
+import type { DataTableColumn } from '@/components/ui/DataTable';
+import { getReview } from '@/services/api';
+import type { RegistrationBalance, ReviewPlan, ReviewState } from '@/services/api';
 import { useApp } from '@/state/AppContext';
+import { OrganizerTabs } from './OrganizerTabs';
+import { participantName } from './entryNames';
+import { coverageStatus } from './coverageStatus';
 import styles from './AvailabilityPage.module.css';
 
-interface Summary {
-  available: number;
-  need: number;
-  state: 'ok' | 'warn' | 'lack' | 'unknown';
-  text: string;
+type View = 'overview' | 'registered' | 'candidates';
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'overview', label: 'Обзор поединков' },
+  { id: 'registered', label: 'Зарегистрированные судьи' },
+  { id: 'candidates', label: 'Кандидаты для приглашения' },
+];
+
+const POSITIONS = [
+  ['hiring', COLLEGE_SHORT.c1],
+  ['sending', COLLEGE_SHORT.c2],
+  ['ownership', COLLEGE_SHORT.c3],
+  ['express', 'Экспресс'],
+] as const;
+
+const utcDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+const utcTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+const scoreFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+
+function gameTime(start: string, end?: string | null) {
+  const first = new Date(start);
+  const beginning = utcDate.format(first) + ' ' + utcTime.format(first);
+  if (!end) return beginning;
+  const last = new Date(end);
+  const lastDate = utcDate.format(last);
+  return beginning + '–' + (utcDate.format(first) === lastDate ? '' : lastDate + ' ') + utcTime.format(last);
 }
 
-interface MatrixRow {
-  id: string;
-  label: string;
-  blocks: Set<string>;
+function judgeSeats(plan: ReviewPlan) {
+  return POSITIONS.flatMap(([id, label]) => [
+    ...plan.proposal.assignments.filter(assignment => assignment.collegium === id).map(assignment => ({
+      id: assignment.judge_id,
+      label,
+    })),
+    ...Array.from({ length: plan.proposal.missing[id] ?? 0 }, () => ({ id: '', label })),
+  ]);
 }
 
-const MAX_LISTED_ROWS = 4;
+function Balance({ review }: { review: ReviewState }) {
+  const rows = review.registration_balance ?? [];
+  if (!review.judge_registration_open || !rows.length) return null;
 
-/** «судьи», «судей» для строки «… ещё N» */
-function pluralJudges(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'судьи';
-  return 'судей';
+  const columns: DataTableColumn<RegistrationBalance>[] = [
+    { key: 'time', title: 'Временной слот (UTC)', width: 260,
+      render: row => <div>{gameTime(row.start, row.end)}<br />{row.title}</div> },
+    ...POSITIONS.filter(([id]) => Object.hasOwn(rows[0]?.colleges ?? {}, id))
+      .map(([id, label]): DataTableColumn<RegistrationBalance> => ({
+        key: id, title: label, width: 140, render: row => {
+          const group = row.colleges[id];
+          if (!group) return '—';
+          const difference = group.strong - group.needed;
+          return <div>{group.strong} / {group.needed}
+            <br />{difference < 0 ? <strong>Не хватает {Math.abs(difference)}</strong>
+              : difference > 0 ? 'Сверх потребности: ' + difference : 'По потребности'}
+          </div>;
+        },
+      })),
+    { key: 'unique', title: 'Судей с оценкой', width: 155,
+      render: row => <div>{row.strong_judges} / {row.needed_judges}
+        {row.unrated > 0 && <><br />Без оценок: {row.unrated}</>}</div> },
+  ];
+
+  return <Card title="Баланс коллегий при открытой регистрации">
+    <Note variant="info">
+      Считаем заявки с оценкой от {review.strong_score} баллов. Судья может учитываться в нескольких коллегиях,
+      поэтому отдельно показано число разных судей.
+    </Note>
+    <DataTable caption="Баланс коллегий по временным слотам" columns={columns} rows={rows} rowKey={row => row.block_id} />
+  </Card>;
 }
 
-/**
- * Карта доступности судей — строки: судьи (ростер + заявки пользователей платформы),
- * отметки блоков — из заявок/данных USN. «Нужно» = поединков в блоке одновременно ×
- * (состав + резерв). Красный — не хватает, жёлтый — без резерва, зелёный — ок.
- * Клик по красному → разбор дефицита.
- */
-export function AvailabilityPage() {
-  const [showAll, setShowAll] = useState(false);
-  const { id = '' } = useParams<{ id: string }>();
-  const { tournaments, organizerEntries } = useApp();
-  const tournament = tournaments.find((t) => t.id === id);
+function Overview({ tournament, entries }: { tournament: Tournament; entries: Application[] }) {
+  const { id, reviewDemo } = tournament;
+  const [review, setReview] = useState<ReviewState | null>(null);
+  const [loading, setLoading] = useState(Boolean(reviewDemo));
+  const [error, setError] = useState(false);
 
-  // Заявки судей из FastAPI
-  const judgeEntries = useMemo(
-    () =>
-      organizerEntries.filter(
-        (a) => a.tournamentId === id && a.role === 'judge' && a.status !== 'withdrawn' && a.status !== 'rejected',
-      ),
-    [organizerEntries, id],
-  );
+  useEffect(() => {
+    if (!reviewDemo) return;
+    let active = true;
+    setLoading(true);
+    setError(false);
+    void getReview(id).then(data => {
+      if (active) setReview(data);
+    }).catch(() => {
+      if (active) { setReview(null); setError(true); }
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [id, reviewDemo, entries]);
 
-  if (!tournament) {
-    return (
-      <Screen>
-        <ScreenHeader code="O3" title="Карта доступности судей" />
-        <Note variant="err">Турнир не найден.</Note>
-      </Screen>
-    );
+  if (loading) return <Note variant="info">Загружаем составы поединков…</Note>;
+  if (error) return <Note variant="err">Не удалось загрузить составы поединков.</Note>;
+  if (!review) {
+    const games = [...(tournament.games ?? [])].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    return <>
+      <Note variant="info">{games.length ? 'Расписание загружено. Данных для показа судейского состава пока нет.' : 'Расписание поединков пока недоступно.'}</Note>
+      {games.length > 0 && <DataTable caption="Расписание поединков" rows={games} rowKey={game => game.id} columns={[
+        { key: 'time', title: 'Время (UTC)', width: 225, render: game => gameTime(game.start, game.end) },
+        { key: 'game', title: 'Поединок', width: 290, render: game => game.title || 'Поединок' },
+      ]} />}
+    </>;
   }
 
-  const blocks = tournament.availabilityBlocks;
+  const entriesById = new Map(entries.map(entry => [entry.id, entry]));
+  const issues = new Map(review.issues.map(issue => [issue.game_id, issue]));
+  const plans = [...review.plans].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const seats = new Map(plans.map(plan => [plan.id, judgeSeats(plan)]));
 
-  // Матрица: ростер демо-турнира (первые 4 — как в прототипе) + заявки пользователей
-  const matrixRows: MatrixRow[] = (() => {
-    const rosterRows: MatrixRow[] =
-      tournament.id === 'challenge-2026'
-        ? JUDGE_ROSTER.map((judgeId) => ({
-            id: `roster-${judgeId}`,
-            label: judgeId,
-            blocks: new Set(
-              Object.entries(JUDGE_AVAILABILITY)
-                .filter(([, judges]) => judges.includes(judgeId))
-                .map(([blockId]) => blockId),
-            ),
-          }))
-        : [];
+  function position(plan: ReviewPlan, label: string, judgeId?: string) {
+    const entry = judgeId ? entriesById.get(review?.judges?.[judgeId] ?? '') : undefined;
+    const issue = issues.get(plan.id);
+    if (entry) return <div className={styles.position}><Link to={'/organizer/entries/' + entry.id}>{participantName(entry)}</Link>
+      <small>{label}</small></div>;
+    if (judgeId) return <div className={styles.position}>{judgeId}<small>{label}</small></div>;
+    return <div className={styles.position} data-coverage={coverageStatus(issue).variant}>Свободно<small>{label}</small></div>;
+  }
 
-    const userRows: MatrixRow[] = judgeEntries
-      .filter((entry) => !entry.publicId || !rosterRows.some((r) => r.label === entry.publicId))
-      .map((entry: Application) => ({
-        id: entry.id,
-        label: entry.publicId ?? `${entry.form.lastName} ${entry.form.firstName}`.trim(),
-        blocks: new Set(entry.availabilityBlockIds),
-      }));
+  const columns: DataTableColumn<ReviewPlan>[] = [
+    { key: 'time', title: 'Время (UTC)', width: 180, render: plan => gameTime(plan.start, plan.end) },
+    { key: 'game', title: 'Поединок', width: 180, render: plan => plan.title },
+    { key: 'status', title: 'Статус', width: 175, render: plan => {
+      const issue = issues.get(plan.id);
+      const status = coverageStatus(issue);
+      const label = <Chip variant={status.variant}>{status.label}</Chip>;
+      return issue ? <Link to={'/organizer/competitions/' + id + '/issues'}>{label}</Link> : label;
+    } },
+    ...Array.from({ length: review.panel_size }, (_, index): DataTableColumn<ReviewPlan> => ({
+      key: 'judge' + index, title: 'Судья ' + (index + 1), width: 140,
+      render: plan => {
+        const seat = seats.get(plan.id)?.[index];
+        return position(plan, seat?.label ?? '', seat?.id);
+      },
+    })),
+    ...Array.from({ length: review.reserve }, (_, index): DataTableColumn<ReviewPlan> => ({
+      key: 'reserve' + index, title: 'Резерв ' + (index + 1), width: 140,
+      render: plan => position(plan, 'Резерв', plan.proposal.reserve[index]),
+    })),
+  ];
 
-    return [...rosterRows, ...userRows];
-  })();
+  return <>
+    <Note variant="info">
+      Предварительный состав по текущим заявкам. Зелёный — внимания не требует, жёлтый — поможет помощник, красный — нужен ручной разбор.
+    </Note>
+    <Balance review={review} />
+    <div className={styles.overview}>
+      <DataTable caption="Судейские составы поединков" columns={columns} rows={plans} rowKey={plan => plan.id} />
+    </div>
+  </>;
+}
 
-  const listed = [...matrixRows].sort((a, b) => Number(a.id.startsWith('review-')) - Number(b.id.startsWith('review-'))).slice(0, showAll ? matrixRows.length : MAX_LISTED_ROWS);
-  const hiddenCount = Math.max(0, matrixRows.length - listed.length);
+function Registered({ tournament, entries }: { tournament: Tournament; entries: Application[] }) {
+  const [query, setQuery] = useState('');
+  const blocks = tournament.allAvailabilityBlocks ?? tournament.availabilityBlocks;
+  const rows = entries.filter(entry =>
+    [participantName(entry), entry.publicId].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  ).sort((a, b) => participantName(a).localeCompare(participantName(b), 'ru'));
 
-  const summary = (blockId: string): Summary => {
-    const block = blocks.find((b) => b.id === blockId);
-    const available = matrixRows.filter((row) => row.blocks.has(blockId)).length;
-    // Состав задаёт организатор (9/7 + резерв в классике, 5+1 в экспрессе)
-    const need = block ? block.parallelDuels * (block.panelSize + block.reserve) : 0;
-    const resolved: Summary['state'] = !block?.parallelDuels ? 'unknown' :
-      available < block.parallelDuels * block.panelSize ? 'lack' : available < need ? 'warn' : 'ok';
-    return { available, need, state: resolved, text: `${available} / ${resolved === 'unknown' ? '—' : need}` };
-  };
+  const columns: DataTableColumn<Application>[] = [
+    { key: 'name', title: 'Судья', width: 240,
+      render: entry => <Link to={'/organizer/entries/' + entry.id}>{participantName(entry)}</Link> },
+    { key: 'status', title: 'Статус заявки', width: 160, render: entry => STATUS_LABELS[entry.status] },
+    { key: 'slots', title: 'Выбранные временные слоты (UTC)', width: 520, render: entry => {
+      const selected = blocks.filter(block => entry.availabilityBlockIds.includes(block.id));
+      return selected.length
+        ? <ul className={styles.slots}>{selected.map(block => <li key={block.id}>{block.time} · {block.title}</li>)}</ul>
+        : 'Нет данных о выбранных временных слотах';
+    } },
+  ];
 
-  const lackBlocks = blocks.filter((b) => summary(b.id).state === 'lack');
-  const hasWarn = blocks.some((b) => summary(b.id).state === 'warn');
+  return <>
+    <input className={styles.search} type="search" placeholder="Поиск по имени судьи" aria-label="Поиск по имени судьи"
+      value={query} onChange={event => setQuery(event.target.value)} />
+    {rows.length > 0
+      ? <DataTable caption="Зарегистрированные судьи" columns={columns} rows={rows} rowKey={entry => entry.id} />
+      : <Note variant="info">{query.trim() ? 'По этому запросу судей нет.' : 'Заявок судей пока нет.'}</Note>}
+  </>;
+}
+
+function Candidates({ tournament, entries }: { tournament: Tournament; entries: Application[] }) {
+  if (!tournament.reviewDemo) return <Note variant="info">Для этого соревнования каталог кандидатов и экспертные оценки ещё не подключены.</Note>;
+
+  const registered = new Set(entries.flatMap(entry => [entry.userId, entry.publicId]));
+  const rows = JUDGE_SCORES.filter(judge => !registered.has(judge.judgeId))
+    .map(judge => {
+      const scores = Object.values(judge.scores).map(avgScore);
+      return { ...judge, rating: Math.max(...scores) };
+    })
+    .sort((a, b) => b.rating - a.rating || a.judgeId.localeCompare(b.judgeId));
+
+  return <>
+    <Note variant="info">Источник оценок — учебный каталог прототипа. Сортировка по наивысшему среднему баллу двух экспертов среди коллегий.</Note>
+    {rows.length > 0 ? <DataTable caption="Судьи без заявки на соревнование" rows={rows} rowKey={row => row.judgeId} columns={[
+      { key: 'judge', title: 'Судья', width: 185, render: row => row.judgeId },
+      { key: 'club', title: 'Школа / клуб', width: 225, render: row => row.club },
+      { key: 'score', title: 'Наивысший балл', width: 150, render: row => scoreFormat.format(row.rating) },
+      { key: 'status', title: 'Статус заявки', width: 140, render: () => 'Нет заявки' },
+    ]} /> : <Note variant="info">Все судьи из учебного каталога уже подали заявки.</Note>}
+  </>;
+}
+
+export function AvailabilityPage() {
+  const { id = '' } = useParams<{ id: string }>();
+  const { tournaments, organizerEntries } = useApp();
+  const [view, setView] = useState<View>('overview');
+  const tournament = tournaments.find(t => t.id === id);
+  const entries = useMemo(
+    () => organizerEntries.filter(entry => entry.tournamentId === id && entry.role === 'judge'),
+    [organizerEntries, id],
+  );
+  const active = entries.filter(entry => entry.status === 'received' || entry.status === 'confirmed');
 
   return (
     <Screen>
-      <ScreenHeader code="O3" title="Карта доступности судей" subtitle={tournament.name} />
-
+      <ScreenHeader code="O3" title="Доступность судей" subtitle={tournament?.name} />
       <OrganizerTabs tournamentId={id} active="availability" />
-      {blocks.some(b => !b.parallelDuels) && <Note variant="info">Число судей «нужно» появится после передачи расписания и нормы резерва из USN.</Note> }
-
-      {blocks.length === 0 ? (
-        <Note variant="warn">
-          Судейские слоты ещё не открыты. Задайте блоки доступности в панели управления — после этого
-          регистрация судей откроется, а матрица соберётся из их заявок.
-        </Note>
-      ) : matrixRows.length === 0 ? (
-        <Note variant="info">
-          Блоки заданы, заявок судей пока нет. Матрица построится автоматически из заявок.
-        </Note>
-      ) : (
-        <div className={styles.scroll}>
-          <table className={styles.matrixTable}>
-            <caption className="visually-hidden">Матрица доступности судей по блокам</caption>
-            <thead>
-              <tr>
-                <th scope="col">Судьи</th>
-                {blocks.map((b) => (
-                  <th key={b.id} scope="col">
-                    {b.time}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {listed.map((row) => (
-                <tr key={row.id}>
-                  <td className={styles.judgeCell}>{row.label}</td>
-                  {blocks.map((b) => {
-                    const marked = row.blocks.has(b.id);
-                    return (
-                      <td key={b.id} className={marked ? styles.cellYes : styles.cellNo}>
-                        {marked ? '✓' : '—'}
-                        <span className="visually-hidden">{marked ? ' доступен' : ' недоступен'}</span>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-              {hiddenCount > 0 && (
-                <tr>
-                  <td colSpan={blocks.length + 1} className={styles.moreRow}>
-                    <Button variant="soft" onClick={() => setShowAll(true)}>Показать ещё {hiddenCount} {pluralJudges(hiddenCount)}</Button>
-                  </td>
-                </tr>
-              )}
-              <tr className={styles.totalRow}>
-                <td className={styles.summaryLabel}>Доступно / нужно</td>
-                {blocks.map((b) => {
-                  const s = summary(b.id);
-                  const chip =
-                    s.state === 'lack' ? (
-                      <Chip variant="red">{s.text}</Chip>
-                    ) : s.state === 'warn' ? (
-                      <Chip variant="warn">{s.text}</Chip>
-                    ) : s.state === 'unknown' ? (
-                      <Chip variant="gray">{s.text}</Chip>
-                    ) : (
-                      <Chip variant="green">{s.text}</Chip>
-                    );
-                  return (
-                    <td key={b.id} className={styles.summaryCell}>
-                      {s.state === 'lack' ? (
-                        <Link
-                          to={`/organizer/competitions/${tournament.id}/issues`}
-                          className={styles.issueLink}
-                          aria-label={`Разобрать дефицит блока ${b.time}`}
-                        >
-                          {chip}
-                        </Link>
-                      ) : (
-                        chip
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            </tbody>
-          </table>
+      {!tournament ? <Note variant="err">Турнир не найден.</Note> : <>
+        <div className={styles.actions} role="group" aria-label="Виды доступности судей">
+          {VIEWS.map(item => <Button key={item.id} variant={view === item.id ? 'primary' : 'outline'}
+            aria-pressed={view === item.id} onClick={() => setView(item.id)}>{item.label}</Button>)}
         </div>
-      )}
-
-      {blocks.length > 0 && lackBlocks.length > 0 && (
-        <div className={styles.actions}>
-          <Button to={`/organizer/competitions/${id}/colleges`} arrow>
-            Сформировать коллегии
-          </Button>
-          <Button variant="dangerSoft" to={`/organizer/competitions/${id}/issues`} arrow>
-            {`Разобрать дефицит: ${lackBlocks.length} ${blockWord(lackBlocks.length)}`}
-          </Button>
-        </div>
-      )}
-
-      {blocks.length > 0 && blocks.every(b => summary(b.id).state !== 'unknown') && lackBlocks.length === 0 && !hasWarn && (
-        <Note variant="info">Дефицитов нет — по всем блокам хватает судей.</Note>
-      )}
+        {view === 'overview' && <Overview key={id} tournament={tournament} entries={entries} />}
+        {view === 'registered' && <Registered key={id} tournament={tournament} entries={active} />}
+        {view === 'candidates' && <Candidates tournament={tournament} entries={entries} />}
+      </>}
     </Screen>
   );
 }

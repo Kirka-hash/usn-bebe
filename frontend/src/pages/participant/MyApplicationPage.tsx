@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { Application } from '@/types';
 import { ROLE_LABELS, STATUS_LABELS } from '@/data/mock';
-import { blockWord, playerWord } from '@/utils/judges';
+import { playerWord } from '@/utils/judges';
 import type { ChipVariant } from '@/components/ui/Chip';
 import { Screen, ScreenHeader } from '@/components/ui/Screen';
 import { Button } from '@/components/ui/Button';
+import { JudgeSchedule } from '@/components/ui/JudgeSchedule';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { Note } from '@/components/ui/Note';
@@ -87,7 +88,7 @@ export function MyApplicationPage() {
   }
 
   const form = application.form;
-  const judgeBlocks = application.availabilityBlockIds.length;
+
 
   /** Правка начинается с роль-специфичного шага и предзаполняется данными заявки */
   function handleEdit() {
@@ -123,9 +124,6 @@ export function MyApplicationPage() {
                 application.teamStatus === 'declined' ? 'Напарник отклонил' : 'Напарник не указан'}
             </Chip>
           )}
-          {application.role === 'judge' && judgeBlocks > 0 && (
-            <Chip variant="gray">{`${judgeBlocks} ${blockWord(judgeBlocks)}`}</Chip>
-          )}
           {application.role === 'second' && application.secondingPlayerIds.length > 0 && (
             <Chip variant="gray">{`Секундирую ${application.secondingPlayerIds.length} ${playerWord(application.secondingPlayerIds.length)}`}</Chip>
           )}
@@ -136,6 +134,9 @@ export function MyApplicationPage() {
           {form.club ? ` · ${form.club}` : ''}
         </p>
       </Card>
+
+      {application.role === 'judge' && <JudgeSchedule slots={(tournament?.allAvailabilityBlocks ?? tournament?.availabilityBlocks ?? [])
+        .filter(slot => application.availabilityBlockIds.includes(slot.id))} />}
 
       {application.status === 'received' && roleOpen && (
         <div className={styles.actions}>

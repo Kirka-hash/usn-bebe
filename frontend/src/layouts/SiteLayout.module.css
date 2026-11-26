@@ -124,3 +124,21 @@
 }
 
 .bar { border-bottom: 0; }
+
+.footer.compact,
+.footer.wide {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 auto 16px;
+  padding: 12px 20px;
+  border-radius: var(--radius-card);
+  color: var(--color-ink-secondary);
+}
+
+.footer a { color: var(--color-navy); }
+
+@media (min-width: 800px) {
+  .compact { max-width: 680px; }
+}

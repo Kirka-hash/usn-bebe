@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ROLE_LABELS, STATUS_LABELS } from '@/data/mock';
-import { blockWord, playerWord } from '@/utils/judges';
+import { playerWord } from '@/utils/judges';
 import type { Application } from '@/types';
 import type { ChipVariant } from '@/components/ui/Chip';
 import { Screen, ScreenHeader } from '@/components/ui/Screen';
@@ -20,14 +20,14 @@ const STATUS_VARIANTS: Record<Application['status'], ChipVariant> = {
   withdrawn: 'gray',
 };
 
-/** Описание заявки по прототипу U9: «Игрок + Секундант», «Судья · 3 блока» и т. п. */
+/** Описание заявки по прототипу U9: «Игрок + Секундант», «Судья · 3 временных слота» и т. п. */
 function rosterLine(apps: Application[]): string {
   const roles = [...new Set(apps.map((a) => a.role))].map((r) => ROLE_LABELS[r]);
   const first = apps[0];
   if (!first) return '';
   if (first.role === 'judge') {
     const blocks = first.availabilityBlockIds.length;
-    return blocks > 0 ? `Судья · ${blocks} ${blockWord(blocks)}` : 'Судья';
+    return blocks > 0 ? `Судья · временные слоты: ${blocks}` : 'Судья';
   }
   if (first.role === 'second') {
     const n = first.secondingPlayerIds.length;

@@ -1,9 +1,15 @@
 """Данные репетиции и расчёт коллегий на локальных заявках."""
+from __future__ import annotations
+
 import json
+from dataclasses import dataclass
+from datetime import datetime
+from itertools import accumulate
 from pathlib import Path
 
 from backend.api.auth import EmailCodeAuth
-from backend.judging.collegia import Collegium, JudgeCandidate, propose_panel
+from backend.judging.collegia import COMPOSITIONS, STRONG_SCORE, Collegium, JudgeCandidate, PanelProposal, propose_panel
+from backend.judging.invitations import ReviewInvitation
 from backend.registration.models import Application, ApplicationStatus, AvailabilityBlock, Profile, Role, ScheduledGame
 
 REVIEW_ID = "cup-challenge-classic"
@@ -45,10 +51,14 @@ def seed_review(store, competition):
                 regular_blocks.append(SCENARIO["deficit_block"])
         else:
             regular_blocks = []
+        expert_scores = scores(number) if judge else {}
+        if 1 <= number <= 7:
+            # В демофинале видно, что у «Отправляющих» мало судей с высокими оценками.
+            expert_scores[Collegium.SENDING] = 2 if number <= 2 else 1
         store.save_application(Application(
             id=f"review-{number}", competition_id=competition.id, role=Role.VOTER if judge else Role.PLAYER,
             profile=profile, availability_block_ids=regular_blocks,
-            judge_scores=scores(number) if judge else {},
+            judge_scores=expert_scores,
             status=ApplicationStatus.CONFIRMED if judge or number % 2 else ApplicationStatus.RECEIVED,
             created_at=now, updated_at=now, consents={"rules": True, "pd": True, "media": True},
         ))
@@ -67,29 +77,126 @@ def seed_review(store, competition):
     return competition
 
 
-def review_state(entries):
-    judges = [a for a in entries if a.role == Role.VOTER and a.status not in INACTIVE]
+@dataclass(frozen=True)
+class ReviewGame:
+    id: str
+    title: str
+    start: str
+    end: str
+    block_id: str
+
+    def overlaps(self, other: ReviewGame) -> bool:
+        return (datetime.fromisoformat(self.start) < datetime.fromisoformat(other.end)
+                and datetime.fromisoformat(other.start) < datetime.fromisoformat(self.end))
+
+
+def assigned_judges(plan: PanelProposal) -> set[str]:
+    return {assignment.judge_id for assignment in plan.assignments} | set(plan.reserve)
+
+
+def schedule_panels(
+    games: list[ReviewGame], judges: dict[str, JudgeCandidate], slots: dict[str, set[str]],
+) -> dict[str, PanelProposal]:
+    """Reserve the time of every judge in a proposed panel, including the common reserve."""
+    scheduled = []
+    plans = {}
+    for game in sorted(games, key=lambda item: (datetime.fromisoformat(item.start), item.id)):
+        busy = {judge_id for other, ids in scheduled if game.overlaps(other) for judge_id in ids}
+        pool = [judge for judge_id, judge in judges.items() if judge_id not in busy and game.block_id in slots[judge_id]]
+        proposal = propose_panel(pool, PANEL, RESERVE)
+        plans[game.id] = proposal
+        scheduled.append((game, assigned_judges(proposal)))
+    return plans
+
+
+def registration_balance(applications: dict[str, Application], slots: dict[str, set[str]], games: list[ReviewGame]):
+    """Count judges with strong ratings in each collegium while registration is open."""
+    result = []
+    for block in SCENARIO["blocks"]:
+        block_id = block["id"]
+        block_games = [game for game in games if game.block_id == block_id]
+        if not block_games:
+            continue
+        event_times = [(datetime.fromisoformat(value), delta) for game in block_games
+                       for value, delta in ((game.start, 1), (game.end, -1))]
+        parallel = max(accumulate(delta for _, delta in sorted(event_times)))
+        available = [app.judge_scores for judge_id, app in applications.items() if block_id in slots[judge_id]]
+        colleges = {
+            college: {
+                "strong": sum(scores.get(college, 0) >= STRONG_SCORE for scores in available),
+                "needed": seats * parallel,
+            }
+            for college, seats in COMPOSITIONS[PANEL].items()
+        }
+        unique_strong = sum(any(scores.get(college, 0) >= STRONG_SCORE for college in colleges)
+                            for scores in available)
+        result.append({"block_id": block_id, "title": block["title"], "start": block["start"], "end": block["end"],
+                       "colleges": colleges, "strong_judges": unique_strong, "needed_judges": PANEL * parallel,
+                       "unrated": sum(not scores for scores in available)})
+    return result
+
+
+def review_state(entries: list[Application], invitations: tuple[ReviewInvitation, ...] = ()):
+    pending = [invitation for invitation in invitations if invitation.confirmed_at is None]
+    pending_slots = {(invitation.block_id, invitation.application_id) for invitation in pending}
+    applications = {
+        candidate(a).judge_id: a for a in entries if a.role == Role.VOTER and a.status not in INACTIVE
+    }
+    judges = {judge_id: candidate(app) for judge_id, app in applications.items()}
+    slots = {judge_id: set(app.availability_block_ids) for judge_id, app in applications.items()}
+    games = [ReviewGame(**game) for game in SCENARIO["games"]]
+    proposals = schedule_panels(games, judges, slots)
+    assigned = {game_id: assigned_judges(plan) for game_id, plan in proposals.items()}
     plans, issues = [], []
-    for game in SCENARIO["games"]:
-        block = game["block_id"]
-        candidates = [candidate(a) for a in judges if block in a.availability_block_ids]
-        plan = propose_panel(candidates, PANEL, RESERVE)
-        ratings = {c.judge_id: c.scores for c in candidates}
-        plans.append({"id": game["id"], "title": game["title"], "start": game["start"], "proposal": plan,
+    for game in games:
+        plan = proposals[game.id]
+        busy = {judge_id for other in games if other.id != game.id and game.overlaps(other)
+                for judge_id in assigned[other.id]}
+        free = {judge_id: judge for judge_id, judge in judges.items() if judge_id not in busy}
+        available = {judge_id for judge_id in free if game.block_id in slots[judge_id]}
+        ratings = {judge_id: judges[judge_id].scores for judge_id in available | assigned[game.id]}
+        plans.append({"id": game.id, "title": game.title, "start": game.start, "end": game.end, "block_id": game.block_id, "proposal": plan,
                       "complete": plan.complete, "judge_scores": ratings,
                       "reserve_scores": {key: ratings[key] for key in plan.reserve}})
-        if not plan.complete:
-            needed = sum(plan.missing.values())
-            # Сохраняем доступных судей и добавляем кандидатов для состава и резерва.
-            extra = [a for a in judges if block not in a.availability_block_ids and a.status == ApplicationStatus.CONFIRMED
-                     and a.availability_block_ids]
-            extra.sort(key=lambda a: (-max(candidate(a).scores.values()), a.id))
-            target = needed + max(0, RESERVE - len(plan.reserve))
-            suggestions = extra[:target]
-            issues.append({"game_id": game["id"], "block_id": block, "needed": needed,
-                           "suggestions": [{"id": a.id, "label": candidate(a).judge_id} for a in suggestions],
-                           "can_resolve": len(suggestions) == target})
-    return {"plans": plans, "issues": issues, "panel_size": PANEL, "reserve": RESERVE}
+        pending_count = sum(invitation.block_id == game.block_id for invitation in pending)
+        if plan.complete and not plan.reserve_missing:
+            if any(invitation.game_id == game.id for invitation in pending):
+                issues.append({"game_id": game.id, "block_id": game.block_id, "needed": 0, "reserve_needed": 0,
+                               "suggestions": [], "can_resolve": False, "pending_count": pending_count})
+            continue
+
+        extras = {judge_id for judge_id in free if judge_id not in available and slots[judge_id]
+                  and applications[judge_id].status == ApplicationStatus.CONFIRMED}
+        proposed = propose_panel([judge for judge_id, judge in free.items() if judge_id in available | extras],
+                                 PANEL, RESERVE, preferred_ids=available)
+        suggestions = [
+            {"id": applications[assignment.judge_id].id, "label": assignment.judge_id, "reserve": False,
+             "collegium": assignment.collegium, "score": assignment.score}
+            for assignment in proposed.assignments if assignment.judge_id in extras
+        ] + [
+            {"id": applications[judge_id].id, "label": judge_id, "reserve": True}
+            for judge_id in proposed.reserve if judge_id in extras
+        ]
+        can_resolve = proposed.complete and not proposed.reserve_missing and bool(suggestions)
+        if can_resolve and any(other.id != game.id and game.overlaps(other) for other in games):
+            added = {item["label"] for item in suggestions}
+            trial_slots = {judge_id: selected | {game.block_id} if judge_id in added else selected
+                           for judge_id, selected in slots.items()}
+            trial = schedule_panels(games, judges, trial_slots)
+            target = trial[game.id]
+            can_resolve = target.complete and not target.reserve_missing and all(
+                sum(trial[key].missing.values()) + trial[key].reserve_missing
+                <= sum(original.missing.values()) + original.reserve_missing
+                for key, original in proposals.items() if key != game.id
+            )
+        issues.append({"game_id": game.id, "block_id": game.block_id, "needed": sum(plan.missing.values()),
+                       "reserve_needed": plan.reserve_missing, "pending_count": pending_count,
+                       "suggestions": [item for item in suggestions if (game.block_id, item["id"]) not in pending_slots],
+                       "can_resolve": can_resolve})
+
+    return {"plans": plans, "issues": issues, "panel_size": PANEL, "reserve": RESERVE,
+            "judges": {judge_id: app.id for judge_id, app in applications.items()}, "invitations": invitations,
+            "registration_balance": registration_balance(applications, slots, games), "strong_score": STRONG_SCORE}
 
 
 def candidate(application):

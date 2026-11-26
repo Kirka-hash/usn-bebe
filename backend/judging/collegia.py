@@ -4,8 +4,7 @@
 (среднее двух экспертов, H-03) + доступность + составы по правилам 9.7/9.9 +
 конфликт интересов по клубу. LLM здесь не участвует — только объясняет (ai_advisor).
 
-Сейчас — жадная базовая версия для одного поединка. В спринте 3: оптимизация
-на весь турнир (OR-Tools) и сравнение с LLM-подбором (H-05).
+Подбирает основной состав и общий резерв для одного поединка.
 """
 from __future__ import annotations
 
@@ -34,6 +33,7 @@ COMPOSITIONS = {
 
 # Принадлежность к USN конфликтом интересов не считается (ТЗ 6.1.3).
 NEUTRAL_CLUBS = ("usn", "универсальная школа переговоров")
+STRONG_SCORE = 2
 
 
 def is_conflict(judge_club: str, player_clubs: set[str]) -> bool:
@@ -67,11 +67,16 @@ class PanelProposal(BaseModel):
     panel_size: int
     assignments: list[Assignment]
     reserve: list[str]
+    reserve_size: int = 0
     missing: dict[Collegium, int]         # сколько не хватает по коллегиям
 
     @property
     def complete(self) -> bool:
         return not any(self.missing.values())
+
+    @property
+    def reserve_missing(self) -> int:
+        return max(0, self.reserve_size - len(self.reserve))
 
 
 def propose_panel(
@@ -79,33 +84,67 @@ def propose_panel(
     panel_size: int = 9,
     reserve_size: int = 3,
     conflict_clubs: set[str] | None = None,
+    *,
+    preferred_ids: set[str] | None = None,
 ) -> PanelProposal:
-    """Предложение коллегий для одного поединка. Решение всегда утверждает организатор."""
-    need = dict(COMPOSITIONS[panel_size])
-    player_clubs = conflict_clubs or set()
-    pool = [c for c in candidates if not is_conflict(c.club, player_clubs)]
+    """Fill the most seats first, then favor qualified common reserve and stronger assignments."""
+    composition = COMPOSITIONS[panel_size]
+    colleges = tuple(composition)
+    pool = {
+        judge.judge_id: judge for judge in sorted(candidates, key=lambda judge: judge.judge_id)
+        if not is_conflict(judge.club, conflict_clubs or set())
+    }
+    surplus = {
+        college: sum(judge.scores.get(college, 0) >= STRONG_SCORE for judge in pool.values()) - seats
+        for college, seats in composition.items()
+    }
+    preferred = preferred_ids or set()
+    limits = (*composition.values(), reserve_size)
+    reserve_index = len(colleges)
 
-    # Сначала сильнейшие пары (судья, коллегия) — так судья попадает в коллегию с максимальным баллом.
-    pairs = sorted(
-        ((c, col, c.scores.get(col, 0.0)) for c in pool for col in need),
-        key=lambda t: (-t[2], t[0].judge_id),
-    )
-    used: set[str] = set()
-    assignments: list[Assignment] = []
-    for cand, col, score in pairs:
-        if cand.judge_id in used or need[col] == 0:
+    # Each state records how many seats are filled in each group. A judge can fill one seat.
+    # For the same capacities, keep incumbents during remediation, then compare assignment quality.
+    states = {(0,) * len(limits): ((0, 0.0, 0, 0.0), ())}
+    for judge in pool.values():
+        scores = [judge.scores.get(college, 0.0) for college in colleges]
+        strengths = sum(score >= STRONG_SCORE for score in scores)
+        choices = [(i, (int(judge.judge_id in preferred), score, -strengths, 0.0))
+                   for i, score in enumerate(scores) if score > 0]
+        if all(score > 0 for score in scores):
+            choices.append((reserve_index, (int(judge.judge_id in preferred), 0.0, 0, min(scores))))
+        next_states = states.copy()
+        for count, (quality, picks) in states.items():
+            for index, delta in choices:
+                if count[index] == limits[index]:
+                    continue
+                updated = (*count[:index], count[index] + 1, *count[index + 1:])
+                updated_quality = tuple(a + b for a, b in zip(quality, delta))
+                current = next_states.get(updated)
+                if current is None or updated_quality > current[0]:
+                    next_states[updated] = (updated_quality, (*picks, (judge, index)))
+        states = next_states
+
+    best_count = max(states, key=lambda count: (sum(count[:-1]), count[-1], states[count][0]))
+    assignments, reserve = [], []
+    for judge, index in states[best_count][1]:
+        if index == reserve_index:
+            reserve.append(judge.judge_id)
             continue
-        best = max((cand.scores.get(k, 0.0) for k in COMPOSITIONS[panel_size]), default=0)
+        college = colleges[index]
+        score = judge.scores[college]
+        best_score = max(judge.scores.get(key, 0) for key in colleges)
         reasons = [f"балл {score:.1f} в коллегии"]
-        if score >= best:
-            reasons.append("это его сильнейшая коллегия")
-        assignments.append(Assignment(judge_id=cand.judge_id, collegium=col, score=score, reasons=reasons))
-        used.add(cand.judge_id)
-        need[col] -= 1
+        if score == best_score:
+            reasons.append("это одна из его сильнейших коллегий")
+        else:
+            reasons.append("это назначение помогает заполнить состав с учётом других кандидатов")
+        if score >= STRONG_SCORE and any(
+            judge.scores.get(other, 0) >= STRONG_SCORE and surplus[other] > surplus[college] for other in colleges
+        ):
+            reasons.append("в этой коллегии меньше сильных кандидатов относительно числа мест")
+        assignments.append(Assignment(judge_id=judge.judge_id, collegium=college, score=score, reasons=reasons))
 
-    rest = sorted(
-        (c for c in pool if c.judge_id not in used),
-        key=lambda c: (-max((c.scores.get(k, 0.0) for k in COMPOSITIONS[panel_size]), default=0), c.judge_id),
+    missing = {college: limit - filled for college, limit, filled in zip(colleges, limits, best_count)}
+    return PanelProposal(
+        panel_size=panel_size, assignments=assignments, reserve=reserve, missing=missing, reserve_size=reserve_size,
     )
-    reserve = [c.judge_id for c in rest[:reserve_size]]
-    return PanelProposal(panel_size=panel_size, assignments=assignments, reserve=reserve, missing=need)

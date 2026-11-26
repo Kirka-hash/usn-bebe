@@ -1,0 +1,9 @@
+.schedule summary {
+  color: var(--color-navy);
+  cursor: pointer;
+}
+
+.schedule ul {
+  padding-inline-start: 20px;
+  margin-bottom: 0;
+}

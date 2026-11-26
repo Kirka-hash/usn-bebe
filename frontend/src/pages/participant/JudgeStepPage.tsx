@@ -4,6 +4,7 @@ import type { Tournament } from '@/types';
 import * as api from '@/services/api';
 import { Screen, ScreenHeader } from '@/components/ui/Screen';
 import { Button } from '@/components/ui/Button';
+import { JudgeSchedule } from '@/components/ui/JudgeSchedule';
 import { Card } from '@/components/ui/Card';
 import { Field } from '@/components/ui/Field';
 import { Note } from '@/components/ui/Note';
@@ -51,7 +52,7 @@ export function JudgeStepPage() {
 
   function handleNext() {
     const errs: Record<string, string> = {};
-    if (selectedBlocks.length === 0) errs.blocks = 'Отметьте хотя бы один блок доступности';
+    if (selectedBlocks.length === 0) errs.blocks = 'Отметьте хотя бы один временной слот';
     if (!position.trim()) errs.position = 'Обязательное поле';
     if (!company.trim()) errs.company = 'Обязательное поле';
     setErrors(errs);
@@ -73,14 +74,14 @@ export function JudgeStepPage() {
       <ScreenHeader code="U6c" title="Судья · доступность" />
 
       {loadError ? (
-        <Note variant="err">Не удалось загрузить блоки судей.</Note>
+        <Note variant="err">Не удалось загрузить временные слоты судей.</Note>
       ) : !tournament ? (
-        <Note variant="info">Загружаем блоки судей…</Note>
+        <Note variant="info">Загружаем временные слоты судей…</Note>
       ) : blocks.length === 0 ? (
-        <Note variant="warn">Нет доступных блоков. Регистрация судей временно недоступна.</Note>
+        <Note variant="warn">Нет доступных временных слотов. Регистрация судей временно недоступна.</Note>
       ) : (
         <Card title="Когда вы готовы судить (UTC)">
-          <p className={styles.hint}>Отметьте хотя бы один блок · выбрано {selectedBlocks.length} из {blocks.length}</p>
+          <p className={styles.hint}>Отметьте хотя бы один временной слот · выбрано {selectedBlocks.length} из {blocks.length}</p>
           {blocks.map((b) => (
             <label key={b.id} className={styles.block}>
               <span><strong>{b.time}</strong><small>{b.title}</small></span>
@@ -90,6 +91,8 @@ export function JudgeStepPage() {
           {errors.blocks && <p className={styles.hint} role="alert">{errors.blocks}</p>}
         </Card>
       )}
+
+      <JudgeSchedule slots={blocks.filter(b => selected.includes(b.id))} />
 
       <Field label="Должность" name="position" mark required value={position} onChange={setPosition} error={errors.position} />
       <Field label="Компания" name="company" mark required autoComplete="organization" value={company} onChange={setCompany} error={errors.company} />

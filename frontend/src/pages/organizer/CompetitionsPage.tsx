@@ -59,11 +59,11 @@ export function CompetitionsPage() {
       width: 170,
       render: (t) => (
         <span className={styles.cellChips}>
-          {t.availabilityBlocks.some(b => b.parallelDuels > 0) && (() => {
-            const deficit = t.availabilityBlocks.filter(b => b.parallelDuels > 0 && organizerEntries.filter(a =>
+          {(t.allAvailabilityBlocks ?? t.availabilityBlocks).some(b => b.parallelDuels > 0) && (() => {
+            const deficit = (t.allAvailabilityBlocks ?? t.availabilityBlocks).filter(b => b.parallelDuels > 0 && organizerEntries.filter(a =>
               a.tournamentId === t.id && a.role === 'judge' && a.status !== 'withdrawn' &&
-              a.status !== 'rejected' && a.availabilityBlockIds.includes(b.id)).length < b.parallelDuels * b.panelSize).length;
-            return <Chip variant={deficit ? 'red' : 'green'}>{deficit ? `Дефицит: ${deficit}` : 'Судей хватает'}</Chip>;
+              a.status !== 'rejected' && a.availabilityBlockIds.includes(b.id)).length < b.parallelDuels * (b.panelSize + b.reserve)).length;
+            return <Chip variant="gray">{deficit ? 'Недобор по заявкам: ' + deficit : 'По заявкам судей хватает'}</Chip>;
           })()}
           <Button variant="outline" to={`/organizer/competitions/${t.id}/entries`} arrow>
             Открыть

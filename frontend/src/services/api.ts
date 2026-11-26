@@ -15,6 +15,7 @@ interface ApiProfile {
 interface ApiCompetition {
   id: string; title: string; format: Tournament['format']; open_roles: Record<string, boolean>;
   deadlines: Record<string, string>; days?: string[]; starts_at?: string | null; mode?: string; review_demo?: boolean;
+  games?: Tournament['games'];
   availability_blocks: Array<{ id: string; start: string; end: string; title: string; available?: number | null; parallel_duels?: number | null; panel_size?: number | null; reserve?: number | null }>;
 }
 interface ApiPlayer { id: string; name: string; club?: string; city?: string }
@@ -77,7 +78,6 @@ function mapApplication(a: ApiApplication): Application {
 }
 function mapTournament(c: ApiCompetition, players: TournamentPlayer[] = []): Tournament {
   const firstBlock = c.availability_blocks[0];
-  const selectableBlocks = c.availability_blocks.filter(block => block.available !== 0);
   const firstDeadline = Object.values(c.deadlines)[0];
   const roles: Role[] = ['player', 'judge', 'second', 'viewer'];
   const days = c.days?.map(day => date(day)) ?? [];
@@ -86,12 +86,15 @@ function mapTournament(c: ApiCompetition, players: TournamentPlayer[] = []): Tou
   const dates = firstDay && lastDay && firstDay !== lastDay
     ? (firstDay.slice(3) === lastDay.slice(3) ? firstDay.slice(0, 2) : firstDay) + '–' + lastDay
     : firstDay ?? date(firstBlock?.start || firstDeadline);
+  const allAvailabilityBlocks = c.availability_blocks.map(b => ({ id: b.id, available: b.available,
+      time: `${date(b.start)} ${time(b.start)}–${time(b.end)}`, title: b.title, start: b.start, end: b.end,
+      parallelDuels: b.parallel_duels ?? 0, panelSize: b.panel_size ?? (c.format === 'express' ? 5 : 9), reserve: b.reserve ?? 0 }));
   const startsAt = c.starts_at || firstBlock?.start;
   const timeUtc = startsAt ? `${time(startsAt)} UTC` : '';
   const mode = c.mode ?? '';
   const format = { classic: 'Классика', team: 'Командный', express: 'Экспресс' }[c.format];
   return { id: c.id, name: c.title.replace(/ \(демо\)$/, ''), format: c.format,
-    dates, timeUtc, mode, reviewDemo: c.review_demo,
+    dates, timeUtc, mode, reviewDemo: c.review_demo, games: c.games,
     description: [`Формат: ${format}`, [dates, timeUtc, mode].filter(value => value && value !== '—').join(' · ')].filter(Boolean).join('\n'),
     roleWindows: roles.map(role => {
       const unsuitable = role === 'second' && c.format !== 'classic';
@@ -100,9 +103,8 @@ function mapTournament(c: ApiCompetition, players: TournamentPlayer[] = []): Tou
         labelSuffix: role === 'player' && c.format === 'team' ? '(команда из 2)' : undefined,
         closedReason: unsuitable ? 'Только для классики' : open ? undefined : 'Регистрация закрыта' };
     }),
-    availabilityBlocks: selectableBlocks.map(b => ({ id: b.id,
-      time: `${date(b.start)} ${time(b.start)}–${time(b.end)}`, title: b.title,
-      parallelDuels: b.parallel_duels ?? 0, panelSize: b.panel_size ?? (c.format === 'express' ? 5 : 9), reserve: b.reserve ?? 0 })), players };
+    availabilityBlocks: allAvailabilityBlocks.filter(block => block.available !== 0),
+    allAvailabilityBlocks, players };
 }
 function mapPlayer(p: ApiPlayer, competitionId?: string): TournamentPlayer {
   return { id: p.id, name: p.name, club: p.club,
@@ -129,12 +131,12 @@ export async function searchPlayers(search: string): Promise<TournamentPlayer[]>
 }
 
 export async function requestCode(email: string): Promise<void> { await request('/auth/request-code', json({ email })); }
-export async function login(email: string, code: string, lastName = '', firstName = ''): Promise<Profile> {
+export async function login(email: string, code: string): Promise<Profile> {
   const result = await request<{ token: string; user_id: string }>('/auth/verify', json({ email, code }));
   sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: result.token, userId: result.user_id, email }));
   const profile = await getProfile();
   if (profile) return profile;
-  return saveProfile({ lastName, firstName, country: '', city: '' });
+  return saveProfile({});
 }
 export async function logout(): Promise<void> {
   try { if (session()) await request('/auth/logout', json({})); }
@@ -177,7 +179,7 @@ export function resolveRoleBlockReason(tournament: Tournament, role: Role, appli
   const active = applications.filter(a => a.tournamentId === tournament.id && a.status !== 'withdrawn');
   const window = tournament.roleWindows.find(w => w.role === role);
   if (!window?.open) return window?.closedReason || 'Регистрация закрыта';
-  if (role === 'judge' && tournament.availabilityBlocks.length === 0) return 'Судейские слоты ещё не открыты';
+  if (role === 'judge' && tournament.availabilityBlocks.length === 0) return 'Временные слоты судей ещё не открыты';
   if (role === 'second' && tournament.format !== 'classic') return 'Только для классических турниров';
   if (active.some(a => a.role === role)) return 'Заявка в этой роли уже есть';
   if (active.length && !(role === 'second' && active.some(a => a.role === 'player'))) return 'Несовместимо с уже поданной заявкой';
@@ -250,22 +252,42 @@ export interface ReviewAssignment {
   judge_id: string; collegium: string; score: number; reasons: string[];
 }
 export interface ReviewPlan {
-  id: string; title: string; start: string; complete: boolean;
+  id: string; title: string; start: string; end?: string; block_id?: string; complete: boolean;
   judge_scores: Record<string, Record<string, number>>;
   reserve_scores: Record<string, Record<string, number>>;
   proposal: { assignments: ReviewAssignment[]; reserve: string[]; missing: Record<string, number> };
 }
+export interface ReviewSuggestion {
+  id: string; label: string; reserve: boolean; collegium?: string; score?: number;
+}
+export interface ReviewInvitation {
+  id: string; game_id: string; block_id: string; application_id: string; judge_id: string;
+  sent_at: string; confirmed_at?: string | null;
+}
 export interface ReviewIssue {
-  game_id: string; block_id: string; needed: number; suggestions: { id: string; label: string }[];
+  game_id: string; block_id: string; needed: number; reserve_needed: number; suggestions: ReviewSuggestion[]; pending_count?: number;
   can_resolve: boolean;
 }
+export interface RegistrationBalance {
+  block_id: string; title: string; start: string; end: string;
+  colleges: Record<string, { strong: number; needed: number }>;
+  strong_judges: number; needed_judges: number; unrated: number;
+}
 export interface ReviewState {
-  plans: ReviewPlan[]; issues: ReviewIssue[]; panel_size: number; reserve: number;
+  plans: ReviewPlan[]; issues: ReviewIssue[]; panel_size: number; reserve: number; judges: Record<string, string>;
+  invitations?: ReviewInvitation[]; registration_balance?: RegistrationBalance[]; judge_registration_open?: boolean; strong_score?: number;
 }
 export async function getReview(id: string): Promise<ReviewState | null> {
   try { return await request<ReviewState>(`/organizer/competitions/${encodeURIComponent(id)}/review`, {}, 'organizer'); }
   catch (e) { if (e instanceof ApiError && e.code === '404') return null; throw e; }
 }
-export function applyReview(id: string, game: string): Promise<ReviewState> {
-  return request(`/organizer/competitions/${encodeURIComponent(id)}/review/${encodeURIComponent(game)}/apply`, json({}), 'organizer');
+
+export function recordReviewInvitations(id: string, game: string, candidateIds: string[]): Promise<ReviewState> {
+  return request('/organizer/competitions/' + encodeURIComponent(id) + '/review/' + encodeURIComponent(game) + '/invitations',
+    json({ candidate_ids: candidateIds }), 'organizer');
+}
+
+export function confirmReviewInvitation(id: string, invitationId: string): Promise<ReviewState> {
+  return request('/organizer/competitions/' + encodeURIComponent(id) + '/review/invitations/' + encodeURIComponent(invitationId) + '/confirm',
+    json({}), 'organizer');
 }

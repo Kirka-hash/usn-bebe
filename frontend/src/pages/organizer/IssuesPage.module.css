@@ -1,36 +1,66 @@
-.subtitle {
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-row);
   width: 100%;
-  font-size: var(--text-13);
-  color: var(--color-ink-secondary);
 }
 
-.duelLink {
+.details {
+  width: 100%;
+}
+
+.details summary {
+  cursor: pointer;
+  font-weight: 600;
   color: var(--color-navy);
-  font-weight: 500;
 }
 
-.duelLink:hover {
+.people {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 0;
+  width: 100%;
+  list-style: none;
+}
+
+.person {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--gap-row);
+}
+
+.contact {
+  color: var(--color-navy);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.chosenMark {
+.reason {
+  margin: 2px 0;
+  color: var(--color-ink-secondary);
   font-size: var(--text-12);
-  font-weight: 600;
-  color: var(--color-ink);
 }
 
-.invite {
-  font-size: var(--text-12);
-  line-height: var(--leading-body);
-  color: var(--color-ink);
-  width: 100%;
-  margin-bottom: var(--gap-row);
+.filter,
+.message {
+  padding: var(--pad-btn-y) var(--pad-btn-x);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-btn);
+  background: var(--color-surface);
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-row);
+.messageLabel {
+  display: block;
+  margin-block: 12px;
   width: 100%;
+}
+
+.message {
+  display: block;
+  margin-top: 4px;
+  width: 100%;
+  resize: vertical;
 }

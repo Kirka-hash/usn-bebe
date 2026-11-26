@@ -4,7 +4,7 @@ from backend.api import routes
 from backend.api.auth import EmailCodeAuth, OrganizerAuth
 from backend.config import settings
 from backend.integrations.usn.client import MockUSNClient
-from backend.judging.review import REVIEW_ID
+from backend.judging.review import REVIEW_ID, SCENARIO, review_state
 from backend.main import app
 from backend.notifications.service import LogNotificationService
 from backend.registration.service import RegistrationService
@@ -27,7 +27,12 @@ def test_review_tournament_from_live_registration_to_resolved_deficit(monkeypatc
     with TestClient(app) as client:
         before = client.get(f"{url}/review", headers=headers).json()
         assert len(before["plans"]) == 28
-        assert [(i["game_id"], i["needed"]) for i in before["issues"]] == [("d28", 2)]
+        assert [(i["game_id"], i["needed"], i["reserve_needed"]) for i in before["issues"]] == [("d28", 2, 1)]
+        assert before["judges"]["JUDGE_001"] == "review-1"
+        assert before["plans"][0]["end"] == SCENARIO["games"][0]["end"]
+        final_balance = next(row for row in before["registration_balance"] if row["block_id"] == SCENARIO["deficit_block"])
+        assert final_balance["colleges"]["hiring"]["strong"] > 3
+        assert final_balance["colleges"]["sending"] == {"strong": 2, "needed": 3}
         assert len(client.get(f"{url}/applications", headers=headers).json()) == 44
         for role in ("player", "voter"):
             email = f"live-{role}@example.test"
@@ -43,9 +48,77 @@ def test_review_tournament_from_live_registration_to_resolved_deficit(monkeypatc
             assert response.status_code == 200
             assert any(row["id"] == response.json()["id"]
                        for row in client.get(f"{url}/applications", headers=headers).json())
-        assert client.post(f"{url}/review/d28/apply").status_code == 401
-        result = client.post(f"{url}/review/d28/apply", headers=headers)
-        assert result.status_code == 200
-        assert not result.json()["issues"]
-        assert all(p["complete"] and p["proposal"]["reserve"] for p in result.json()["plans"])
-        assert client.post(f"{url}/review/d28/apply", headers=headers).json() == result.json()
+        final_block = SCENARIO["deficit_block"]
+        suggestions = before["issues"][0]["suggestions"]
+        candidate_ids = [item["id"] for item in suggestions]
+        sent_url = f"{url}/review/d28/invitations"
+        assert client.post(sent_url, json={"candidate_ids": candidate_ids}).status_code == 401
+        assert client.post(sent_url, headers=headers, json={"candidate_ids": ["review-1"]}).status_code == 409
+        assert client.post(f"{url}/review/d28/apply", headers=headers).status_code == 404
+        sent = client.post(sent_url, headers=headers, json={"candidate_ids": candidate_ids})
+        assert sent.status_code == 200
+        pending = sent.json()
+        assert {item["application_id"] for item in pending["invitations"]} == set(candidate_ids)
+        [issue] = pending["issues"]
+        assert issue["pending_count"] == len(candidate_ids)
+        assert (issue["needed"], issue["reserve_needed"]) == (2, 1)
+        assert pending["plans"][-1] == before["plans"][-1]
+        assert all(final_block not in store.get_application(app_id).availability_block_ids for app_id in candidate_ids)
+        assert client.get(f"{url}/review", headers=headers).json() == pending
+        assert client.post(sent_url, headers=headers, json={"candidate_ids": candidate_ids}).json() == pending
+
+        for index, invitation in enumerate(pending["invitations"]):
+            confirm_url = f'{url}/review/invitations/{invitation["id"]}/confirm'
+            assert client.post(confirm_url).status_code == 401
+            confirmed = client.post(confirm_url, headers=headers)
+            assert confirmed.status_code == 200
+            result = confirmed.json()
+            assert client.post(confirm_url, headers=headers).json() == result
+            remaining = pending["invitations"][index + 1:]
+            assert all(final_block not in store.get_application(item["application_id"]).availability_block_ids
+                       for item in remaining)
+            if remaining:
+                [issue] = result["issues"]
+                assert issue["pending_count"] == len(remaining)
+            assert store.get_application(invitation["application_id"]).availability_block_ids.count(final_block) == 1
+
+        assert not result["issues"]
+        assert all(p["complete"] and p["proposal"]["reserve"] for p in result["plans"])
+        assert all(item["confirmed_at"] for item in result["invitations"])
+
+
+        removed = before["issues"][0]["suggestions"][-1]["id"]
+        without_reserve = [
+            entry.model_copy(update={"availability_block_ids": [
+                block for block in entry.availability_block_ids if block != final_block
+            ]}) if entry.id == removed else entry
+            for entry in store.list_applications(REVIEW_ID)
+        ]
+        [issue] = review_state(without_reserve)["issues"]
+        assert (issue["game_id"], issue["needed"], issue["reserve_needed"]) == ("d28", 0, 1)
+
+def test_reserve_is_busy_in_overlapping_game_and_free_at_the_end(monkeypatch):
+    games = [
+        {"id": "first", "title": "Первый", "start": "2030-03-21T06:00:00Z", "end": "2030-03-21T07:00:00Z", "block_id": "b1"},
+        {"id": "overlap", "title": "Параллельный", "start": "2030-03-21T06:30:00Z", "end": "2030-03-21T07:00:00Z", "block_id": "b2"},
+        {"id": "after", "title": "Следующий", "start": "2030-03-21T07:00:00Z", "end": "2030-03-21T08:00:00Z", "block_id": "b1"},
+    ]
+    store = MockUSNClient(review_demo=True)
+    judges = store.list_applications(REVIEW_ID)[:19]
+    entries = [
+        entry.model_copy(update={"availability_block_ids": ["b1"] if index < 10 else ["b2"]})
+        for index, entry in enumerate(judges)
+    ]
+    monkeypatch.setitem(SCENARIO, "games", games)
+    state = review_state(entries)
+    first, overlap, after = [row["proposal"] for row in state["plans"]]
+
+    assert first.reserve and first.complete
+    assert overlap.complete and overlap.reserve_missing == 1
+    first_ids = {person.judge_id for person in first.assignments} | set(first.reserve)
+    overlap_ids = {person.judge_id for person in overlap.assignments} | set(overlap.reserve)
+    assert first_ids.isdisjoint(overlap_ids)
+    assert set(first.reserve) == set(after.reserve)
+    [issue] = state["issues"]
+    assert issue["game_id"] == "overlap" and not issue["can_resolve"]
+    assert {person["label"] for person in issue["suggestions"]}.isdisjoint(first_ids)

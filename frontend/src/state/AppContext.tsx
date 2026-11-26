@@ -14,7 +14,7 @@ interface AppState {
   tournaments: Tournament[];
   /** Демо-сессия организатора (null — организатор не вошёл) */
   organizerAuth: OrganizerAuth | null;
-  login: (email: string, code: string, lastName?: string, firstName?: string) => Promise<Profile>;
+  login: (email: string, code: string) => Promise<Profile>;
   logout: () => Promise<void>;
   updateProfile: (patch: Partial<ApplicationForm>) => Promise<Profile>;
   addApplication: (application: Application) => void;
@@ -56,8 +56,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .finally(() => setReady(true));
   }, [refresh]);
 
-  const login = useCallback(async (email: string, code: string, lastName?: string, firstName?: string) => {
-    const p = await api.login(email, code, lastName, firstName);
+  const login = useCallback(async (email: string, code: string) => {
+    const p = await api.login(email, code);
     setProfile(p);
     setApplications(await api.getApplications());
     return p;

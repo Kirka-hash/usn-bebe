@@ -77,17 +77,19 @@ export function ProfilePage() {
     <Screen>
       <ScreenHeader code="U2a" title="Профиль участника" />
 
-      <Field label="Фамилия" name="lastName" mark required autoComplete="family-name" value={form.lastName} onChange={set('lastName')} error={errors.lastName} />
-      <Field label="Имя" name="firstName" mark required autoComplete="given-name" value={form.firstName} onChange={set('firstName')} error={errors.firstName} />
-      <Field label="Страна" name="country" mark required autoComplete="country-name" value={form.country} onChange={set('country')} error={errors.country} />
-      <Field label="Город" name="city" mark required autoComplete="address-level2" value={form.city} onChange={set('city')} error={errors.city} />
-      <Field label="Телефон" name="phone" type="tel" autoComplete="tel" value={form.phone ?? ''} onChange={set('phone')} />
-      <Field label="Школа / клуб" name="club" value={form.club ?? ''} onChange={set('club')} />
-      <Field label="Должность" name="position" autoComplete="organization-title" value={form.position ?? ''} onChange={set('position')} />
-      <Field label="Компания" name="company" autoComplete="organization" value={form.company ?? ''} onChange={set('company')} />
-      <Field label="Как вас представить участникам" name="displayName" value={form.displayName ?? ''} onChange={set('displayName')} />
-      <Field label="Telegram" name="telegram" value={form.telegram ?? ''} onChange={set('telegram')} />
-      <Field label="VK" name="vk" value={form.vk ?? ''} onChange={set('vk')} />
+      <div className="participant-form-grid">
+        <Field label="Фамилия" name="lastName" mark required autoComplete="family-name" value={form.lastName} onChange={set('lastName')} error={errors.lastName} />
+        <Field label="Имя" name="firstName" mark required autoComplete="given-name" value={form.firstName} onChange={set('firstName')} error={errors.firstName} />
+        <Field label="Страна" name="country" mark required autoComplete="country-name" value={form.country} onChange={set('country')} error={errors.country} />
+        <Field label="Город" name="city" mark required autoComplete="address-level2" value={form.city} onChange={set('city')} error={errors.city} />
+        <Field label="Телефон" name="phone" type="tel" autoComplete="tel" value={form.phone ?? ''} onChange={set('phone')} />
+        <Field label="Школа / клуб" name="club" value={form.club ?? ''} onChange={set('club')} />
+        <Field label="Должность" name="position" autoComplete="organization-title" value={form.position ?? ''} onChange={set('position')} />
+        <Field label="Компания" name="company" autoComplete="organization" value={form.company ?? ''} onChange={set('company')} />
+        <Field label="Как вас представить участникам" name="displayName" value={form.displayName ?? ''} onChange={set('displayName')} />
+        <Field label="Telegram" name="telegram" value={form.telegram ?? ''} onChange={set('telegram')} />
+        <Field label="VK" name="vk" value={form.vk ?? ''} onChange={set('vk')} />
+      </div>
 
       {saved && <Note variant="info">Профиль сохранён — данные подставятся в анкеты турниров.</Note>}
 

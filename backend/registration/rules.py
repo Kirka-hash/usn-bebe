@@ -10,7 +10,12 @@ from datetime import datetime
 from .models import Application, ApplicationIn, ApplicationStatus, Competition, CompetitionFormat, Role
 
 REQUIRED_CONSENTS = ("rules", "pd", "media")
-REQUIRED_PROFILE_FIELDS = ("last_name", "first_name", "country", "city")
+REQUIRED_PROFILE_FIELDS = {
+    "last_name": "фамилия",
+    "first_name": "имя",
+    "country": "страна",
+    "city": "город",
+}
 
 # Единственное допустимое совмещение ролей в одном соревновании.
 ALLOWED_COMBINATIONS = {frozenset({Role.PLAYER, Role.ADVISER})}
@@ -65,7 +70,7 @@ def validate_application(
     if reason:
         raise RuleViolation("role_unavailable", reason)
 
-    missing = [f for f in REQUIRED_PROFILE_FIELDS if not getattr(data.profile, f).strip()]
+    missing = [label for field, label in REQUIRED_PROFILE_FIELDS.items() if not getattr(data.profile, field).strip()]
     if missing:
         raise RuleViolation("missing_fields", "Заполните обязательные поля: " + ", ".join(missing))
 
@@ -89,12 +94,12 @@ def validate_application(
             # По мнению заказчика (10.11), бэкенд USN не должен позволять так открыть регистрацию.
             raise RuleViolation("config_no_blocks", "Регистрация судей временно недоступна — обратитесь к организатору")
         if not data.availability_block_ids:
-            raise RuleViolation("voter_no_blocks", "Отметьте хотя бы один блок доступности")
+            raise RuleViolation("voter_no_blocks", "Отметьте хотя бы один временной слот")
         if not set(data.availability_block_ids) <= block_ids:
-            raise RuleViolation("voter_bad_block", "Выбран несуществующий блок доступности")
+            raise RuleViolation("voter_bad_block", "Выбран несуществующий временной слот")
         full_blocks = {b.id for b in competition.availability_blocks if b.available == 0}
         if full_blocks.intersection(data.availability_block_ids):
-            raise RuleViolation("voter_full_block", "В выбранном блоке доступности нет мест")
+            raise RuleViolation("voter_full_block", "В выбранном временном слоте нет мест")
 
     # Напарника выбирают из всех пользователей USN, которые регистрировались как игрок,
     # а не только из игроков этого турнира (заказчик, 10.11) — поэтому принадлежность к турниру не проверяем.

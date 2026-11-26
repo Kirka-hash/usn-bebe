@@ -1,11 +1,14 @@
 """REST-эндпоинты для веб-интерфейса (экраны U1–U9 участника и O1–O5 организатора)."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from backend.integrations.usn.client import MockUSNClient
 from backend.judging.availability import availability_map
 from backend.judging.collegia import JudgeCandidate, propose_panel
 from backend.ai_advisor.explainer import deficit_options, explain
@@ -239,41 +242,94 @@ def org_availability(competition_id: str, panel_size: int = 9, reserve: int = 3)
     return availability_map(comp, usn.list_applications(competition_id), panel_size, reserve)
 
 
-def require_review(competition_id: str) -> None:
+def require_review(competition_id: str) -> MockUSNClient:
     from backend.config import settings
     from backend.judging.review import REVIEW_ID
 
-    if not (settings.review_demo and settings.usn_mode == "mock" and competition_id == REVIEW_ID):
+    if not (settings.review_demo and settings.usn_mode == "mock" and competition_id == REVIEW_ID
+            and isinstance(usn, MockUSNClient)):
         raise HTTPException(404, "Демо показа не включено")
+    return usn
+
+
+def build_review(store: MockUSNClient, competition_id: str):
+    from backend.judging.review import review_state
+
+    result = review_state(store.list_applications(competition_id), tuple(store.review_invitations.values()))
+    result["judge_registration_open"] = role_unavailable_reason(
+        store.get_competition(competition_id), Role.VOTER, set(), datetime.now(timezone.utc)
+    ) is None
+    return result
 
 
 @organizer.get("/competitions/{competition_id}/review")
 def org_review(competition_id: str):
-    from backend.judging.review import review_state
+    store = require_review(competition_id)
+    with store.review_lock:
+        return build_review(store, competition_id)
 
-    require_review(competition_id)
-    return review_state(usn.list_applications(competition_id))
+
+class SentInvitations(BaseModel):
+    candidate_ids: list[str] = Field(min_length=1)
 
 
-@organizer.post("/competitions/{competition_id}/review/{game_id}/apply")
-def org_apply_review(competition_id: str, game_id: str):
-    require_review(competition_id)
-    state = org_review(competition_id)
-    if not any(plan["id"] == game_id for plan in state["plans"]):
-        raise HTTPException(404, "Поединок не найден")
-    issue = next((item for item in state["issues"] if item["game_id"] == game_id), None)
-    if issue is None:
-        return state
-    if not issue["can_resolve"]:
-        raise HTTPException(409, "Недостаточно судей, чтобы закрыть дефицит")
-    # В демо эта кнопка моделирует полученное согласие судей на расширение доступности.
-    for suggestion in issue["suggestions"]:
-        application = usn.get_application(suggestion["id"])
-        ids = [*application.availability_block_ids, issue["block_id"]]
-        usn.save_application(application.model_copy(update={
-            "availability_block_ids": ids, "updated_at": datetime.now(timezone.utc),
-        }))
-    return org_review(competition_id)
+@organizer.post("/competitions/{competition_id}/review/{game_id}/invitations")
+def org_record_sent_invitations(competition_id: str, game_id: str, body: SentInvitations):
+    from backend.judging.invitations import ReviewInvitation
+
+    store = require_review(competition_id)
+    with store.review_lock:
+        state = build_review(store, competition_id)
+        plan = next((item for item in state["plans"] if item["id"] == game_id), None)
+        if plan is None:
+            raise HTTPException(404, "Поединок не найден")
+
+        already_sent = {item.application_id for item in store.review_invitations.values()
+                        if item.block_id == plan["block_id"] and item.confirmed_at is None}
+        fresh_ids = set(body.candidate_ids) - already_sent
+        if not fresh_ids:
+            return state
+
+        issue = next((item for item in state["issues"] if item["game_id"] == game_id), None)
+        recommended = {item["id"]: item for item in issue["suggestions"]} if issue else {}
+        if not fresh_ids <= recommended.keys():
+            raise HTTPException(409, "Подбор изменился. Обновите рекомендации и проверьте список судей.")
+
+        now = datetime.now(timezone.utc)
+        for candidate_id, suggestion in recommended.items():
+            if candidate_id in fresh_ids:
+                invitation_id = uuid4().hex
+                store.review_invitations[invitation_id] = ReviewInvitation(
+                    invitation_id, game_id, plan["block_id"], candidate_id, suggestion["label"], now,
+                )
+        return build_review(store, competition_id)
+
+
+@organizer.post("/competitions/{competition_id}/review/invitations/{invitation_id}/confirm")
+def org_confirm_invitation(competition_id: str, invitation_id: str):
+    store = require_review(competition_id)
+    with store.review_lock:
+        invitation = store.review_invitations.get(invitation_id)
+        if invitation is None:
+            raise HTTPException(404, "Приглашение не найдено")
+        if invitation.confirmed_at is not None:
+            return build_review(store, competition_id)
+
+        application = store.get_application(invitation.application_id)
+        slot_exists = any(block.id == invitation.block_id
+                          for block in store.get_competition(competition_id).availability_blocks)
+        if (application is None or application.competition_id != competition_id or application.role != Role.VOTER
+                or application.status != ApplicationStatus.CONFIRMED or not slot_exists):
+            raise HTTPException(409, "Заявка судьи или временной слот изменились. Проверьте приглашение.")
+
+        now = datetime.now(timezone.utc)
+        if invitation.block_id not in application.availability_block_ids:
+            store.save_application(application.model_copy(update={
+                "availability_block_ids": [*application.availability_block_ids, invitation.block_id],
+                "updated_at": now,
+            }))
+        store.review_invitations[invitation_id] = replace(invitation, confirmed_at=now)
+        return build_review(store, competition_id)
 
 
 class PanelRequest(BaseModel):
@@ -287,7 +343,7 @@ class PanelRequest(BaseModel):
 def org_panel(body: PanelRequest):
     """O4/O5: предложение коллегий для поединка + объяснение + варианты при дефиците."""
     p = propose_panel(body.candidates, body.panel_size, body.reserve_size, set(body.conflict_clubs))
-    return {"proposal": p, "complete": p.complete, "explanation": explain(p), "options": deficit_options(p)}
+    return {"proposal": p, "complete": p.complete and not p.reserve_missing, "reserve_missing": p.reserve_missing, "explanation": explain(p), "options": deficit_options(p)}
 
 
 router.include_router(organizer)

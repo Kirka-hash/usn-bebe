@@ -38,7 +38,7 @@ export function CollegesPage() {
   const { id = '' } = useParams<{ id: string }>();
   const { tournaments } = useApp();
   return tournaments.find(t => t.id === id)?.availabilityBlocks.some(b => b.parallelDuels > 0)
-    ? <ReviewPage key={id} view="colleges" />
+    ? <ReviewPage key={id} />
     : <LegacyCollegesPage />;
 }
 

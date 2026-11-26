@@ -39,6 +39,13 @@ def test_card_access_and_application_lifecycle(monkeypatch):
                         "first_name": "Тест", "country": "Россия", "city": "Москва",
                         "phone": "+70000000000", "telegram": "@example"},
             "consents": {"rules": True, "pd": True, "media": True}}
+    assert client.get("/api/auth/me", headers=participant).json()["profile"] is None
+    incomplete = {**body, "profile": {**body["profile"], "city": " "}}
+    rejected = client.post("/api/applications", json=incomplete, headers=participant)
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"] == {"code": "missing_fields", "message": "Заполните обязательные поля: город"}
+    assert client.get(mine, headers=participant).json() == []
+
     saved = client.post("/api/applications", json=body, headers=participant)
     assert saved.status_code == 200
     application_id = saved.json()["id"]

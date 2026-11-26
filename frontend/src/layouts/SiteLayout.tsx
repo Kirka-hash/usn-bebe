@@ -37,6 +37,10 @@ export function SiteLayout() {
       <div className={styles.main} id="main-content">
         <Outlet />
       </div>
+      <footer className={`${styles.footer} ${organizerDashboard ? styles.wide : styles.compact}`}>
+        <span>USN · Турниры</span>
+        <NavLink to="/">К списку турниров</NavLink>
+      </footer>
     </div>
   );
 }

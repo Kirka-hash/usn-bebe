@@ -80,3 +80,13 @@ svg {
   white-space: nowrap;
   border: 0;
 }
+
+.participant-form-grid {
+  display: grid;
+  gap: var(--gap-screen);
+  width: 100%;
+}
+
+@media (min-width: 800px) {
+  .participant-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

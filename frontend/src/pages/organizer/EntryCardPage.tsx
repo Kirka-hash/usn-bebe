@@ -12,10 +12,12 @@ import { Screen, ScreenHeader } from '@/components/ui/Screen';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
+import { JudgeSchedule } from '@/components/ui/JudgeSchedule';
 import { Note } from '@/components/ui/Note';
 import { DataTable } from '@/components/ui/DataTable';
 import type { DataTableColumn } from '@/components/ui/DataTable';
 import { useApp } from '@/state/AppContext';
+import { advisedPlayerNames } from './entryNames';
 import styles from './EntryCardPage.module.css';
 
 const STATUS_VARIANTS: Record<keyof typeof STATUS_LABELS, ChipVariant> = {
@@ -58,6 +60,11 @@ export function EntryCardPage() {
   }
 
   const { form } = application;
+  const second = application.role === 'second' ? application : organizerEntries.find(entry =>
+    entry.tournamentId === application.tournamentId && entry.userId === application.userId &&
+    entry.role === 'second' && entry.status !== 'withdrawn' && entry.status !== 'rejected');
+  const judgeSlots = (tournament?.allAvailabilityBlocks ?? tournament?.availabilityBlocks ?? [])
+    .filter(slot => application.availabilityBlockIds.includes(slot.id));
   const fields: [string, string | undefined][] = [
     ['Фамилия', form.lastName], ['Имя', form.firstName], ['Страна', form.country],
     ['Город', form.city], ['Школа / клуб', form.club], ['Должность', form.position],
@@ -105,7 +112,9 @@ export function EntryCardPage() {
       <ScreenHeader code="O2a" title="Карточка участника" />
 
       <Card title={`${displayName} · ${ROLE_LABELS[application.role]}`}>
-        <Chip variant={STATUS_VARIANTS[application.status]}>{STATUS_LABELS[application.status]}</Chip>
+        {application.role === 'judge'
+          ? <p className={styles.secondary}>{STATUS_LABELS[application.status]}</p>
+          : <Chip variant={STATUS_VARIANTS[application.status]}>{STATUS_LABELS[application.status]}</Chip>}
       </Card>
 
       <Card title="Анкета и контакты">
@@ -134,22 +143,16 @@ export function EntryCardPage() {
       )}
 
       {application.role === 'judge' && (
-        <Card title="Доступность">
-          {tournament?.availabilityBlocks
-            .filter((b) => application.availabilityBlockIds.includes(b.id))
-            .map((b) => (
-              <p key={b.id} className={styles.availYes}>
-                {`✓ ${b.time} · ${b.title}`}
-              </p>
-            ))}
-        </Card>
+        judgeSlots.length > 0
+          ? <JudgeSchedule title="Доступность" slots={judgeSlots} />
+          : <Card title="Доступность"><p className={styles.secondary}>Нет данных о выбранных временных слотах.</p></Card>
       )}
 
-      {application.role === 'second' && application.secondingPlayerIds.length > 0 && (
+      {second && second.secondingPlayerIds.length > 0 && (
         <Card title="Связи: секундирует">
-          {application.secondingPlayerIds.map((pid) => (
-            <p key={pid} className={styles.main}>
-              {pid}
+          {advisedPlayerNames(second, organizerEntries).map((name, index) => (
+            <p key={second.secondingPlayerIds[index]} className={styles.main}>
+              {name}
             </p>
           ))}
         </Card>

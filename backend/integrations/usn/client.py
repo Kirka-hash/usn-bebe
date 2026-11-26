@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from threading import Lock
 from typing import Protocol
 
+from backend.judging.invitations import ReviewInvitation
 from backend.registration.models import Application, Competition, Profile, Role
 
 
@@ -60,6 +62,8 @@ class MockUSNClient(LocalApplicationStore):
         raw = json.loads(path.read_text(encoding="utf-8"))
         self._competitions = {c["id"]: Competition(**c) for c in raw["competitions"]}
         super().__init__()
+        self.review_lock = Lock()
+        self.review_invitations: dict[str, ReviewInvitation] = {}
         if sample_path is None and review_demo:
             from backend.judging.review import REVIEW_ID, seed_review
 
