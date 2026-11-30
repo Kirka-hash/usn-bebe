@@ -17,7 +17,7 @@ const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~\-]+@[a-z0-9.-]+\.[a-z0-9-]+$/i;
  */
 export function LoginPage() {
   const navigate = useNavigate();
-  const { login, tournaments } = useApp();
+  const { login, loginDemo, tournaments } = useApp();
   const review = tournaments.some(t => t.reviewDemo);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -34,6 +34,24 @@ export function LoginPage() {
     finally { setSubmitting(false); }
   }
 
+  function afterLogin() {
+    const next = new URLSearchParams(window.location.search).get('next');
+    navigate(next?.startsWith('/') && !next.startsWith('//') ? next : '/my-tournaments', { replace: true });
+  }
+
+  async function handleDemo(kind: 'player' | 'judge') {
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      await loginDemo(kind);
+      afterLogin();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Не удалось войти в деморежим');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleSubmit() {
     const errors: Record<string, string> = {};
     if (!EMAIL_RE.test(email.trim())) errors.email = 'Введите корректный email';
@@ -45,9 +63,7 @@ export function LoginPage() {
     setFormError(null);
     try {
       await login(email.trim(), code.trim());
-      const params = new URLSearchParams(window.location.search);
-      const next = params.get('next');
-      navigate(next && next.startsWith('/') ? next : '/my-tournaments', { replace: true });
+      afterLogin();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Не удалось войти');
     } finally {
@@ -59,9 +75,9 @@ export function LoginPage() {
     <Screen>
       <ScreenHeader code="U2" title="Вход / регистрация на платформе" />
 
-      {review && !codeSent && <div className={styles.actions}>
-        <Button variant="soft" onClick={() => { setEmail('player@usn.example.test'); setFieldErrors({}); setFormError(null); }}>Демо: игрок</Button>
-        <Button variant="soft" onClick={() => { setEmail('judge@usn.example.test'); setFieldErrors({}); setFormError(null); }}>Демо: судья</Button>
+      {review && <div className={styles.actions}>
+        <Button disabled={submitting} onClick={() => void handleDemo('player')}>Войти без кода · игрок</Button>
+        <Button variant="soft" disabled={submitting} onClick={() => void handleDemo('judge')}>Войти без кода · судья</Button>
       </div>}
 
       <Field

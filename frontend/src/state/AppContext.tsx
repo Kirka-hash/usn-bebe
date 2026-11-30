@@ -15,6 +15,7 @@ interface AppState {
   /** Демо-сессия организатора (null — организатор не вошёл) */
   organizerAuth: OrganizerAuth | null;
   login: (email: string, code: string) => Promise<Profile>;
+  loginDemo: (kind: 'player' | 'judge') => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (patch: Partial<ApplicationForm>) => Promise<Profile>;
   addApplication: (application: Application) => void;
@@ -61,6 +62,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setProfile(p);
     setApplications(await api.getApplications());
     return p;
+  }, []);
+
+  const loginDemo = useCallback(async (kind: 'player' | 'judge') => {
+    const demoProfile = await api.loginDemo(kind);
+    setProfile(demoProfile);
+    setApplications([]);
   }, []);
 
   const logout = useCallback(async () => {
@@ -112,6 +119,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       tournaments,
       organizerAuth,
       login,
+      loginDemo,
       logout,
       updateProfile,
       addApplication,
@@ -121,7 +129,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       organizerLogout,
       refresh,
     }),
-    [ready, profile, applications, organizerEntries, tournaments, organizerAuth, login, logout, updateProfile, addApplication, updateApplication, setEntryStatus, organizerLogin, organizerLogout, refresh],
+    [ready, profile, applications, organizerEntries, tournaments, organizerAuth, login, loginDemo, logout, updateProfile, addApplication, updateApplication, setEntryStatus, organizerLogin, organizerLogout, refresh],
   );
 
   // Экраны правки заявки строят начальное состояние из загруженных данных,

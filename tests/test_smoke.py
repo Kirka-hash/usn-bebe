@@ -89,3 +89,30 @@ def test_email_code_login_flow():
     r = client.post("/api/auth/verify", json={"email": "a@example.com", "code": code})
     assert r.status_code == 200 and r.json()["token"]
     assert client.post("/api/auth/verify", json={"email": "a@example.com", "code": code}).status_code == 401
+
+
+
+def test_demo_login_isolated_and_mock_only(monkeypatch):
+    from dataclasses import replace
+
+    from backend import config
+    from backend.api import routes
+    from backend.integrations.usn.client import MockUSNClient
+
+    monkeypatch.setattr(routes, "usn", MockUSNClient(review_demo=True))
+    settings = replace(config.settings, usn_mode="mock", review_demo=False)
+    monkeypatch.setattr(config, "settings", settings)
+    path = "/api/auth/demo"
+    assert client.post(path, json={"kind": "player"}).status_code == 404
+    monkeypatch.setattr(config, "settings", replace(settings, usn_mode="http", review_demo=True))
+    assert client.post(path, json={"kind": "player"}).status_code == 404
+
+    monkeypatch.setattr(config, "settings", replace(settings, review_demo=True))
+    first, second = (client.post(path, json={"kind": "player"}).json() for _ in range(2))
+    assert first["user_id"] != second["user_id"]
+    assert first["profile"]["first_name"] == "Анна"
+    headers = {"Authorization": f"Bearer {first['token']}"}
+    assert client.get("/api/auth/me", headers=headers).json()["user_id"] == first["user_id"]
+    assert client.get("/api/organizer/me", headers=headers).status_code == 401
+    assert client.post("/api/auth/request-code", json={"email": first["profile"]["email"]}).status_code == 400
+    assert client.post(path, json={"kind": "organizer"}).status_code == 422

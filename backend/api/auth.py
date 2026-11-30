@@ -26,6 +26,9 @@ class EmailCodeAuth:
         if self._codes.get(email.lower()) != code:
             return None
         del self._codes[email.lower()]
+        return self.start_session(email)
+
+    def start_session(self, email: str) -> str:
         token = secrets.token_urlsafe(24)
         self._sessions[token] = email.lower()
         return token

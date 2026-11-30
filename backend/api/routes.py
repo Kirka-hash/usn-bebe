@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -30,12 +31,21 @@ class EmailIn(BaseModel):
     email: str
 
 
+DEMO_EMAIL_SUFFIX = "@demo-participant.usn.example.test"
+
+
+class DemoLoginIn(BaseModel):
+    kind: Literal["player", "judge"]
+
+
 class CodeIn(EmailIn):
     code: str
 
 
 @router.post("/auth/request-code")
 def request_code(body: EmailIn):
+    if body.email.strip().lower().endswith(DEMO_EMAIL_SUFFIX):
+        raise HTTPException(400, "Для демопрофиля используйте вход без кода")
     auth.request_code(body.email)
     return {"sent": True}
 
@@ -46,6 +56,21 @@ def verify(body: CodeIn):
     if not token:
         raise HTTPException(401, "Неверный код")
     return {"token": token, "user_id": auth.user_id(body.email)}
+
+
+@router.post("/auth/demo")
+def demo_login(body: DemoLoginIn):
+    from backend.config import settings
+
+    if not (settings.review_demo and settings.usn_mode == "mock" and isinstance(usn, MockUSNClient)):
+        raise HTTPException(404, "Демо-вход недоступен")
+    template = usn.get_profile(auth.user_id(f"{body.kind}@usn.example.test"))
+    if template is None:
+        raise HTTPException(404, "Демопрофиль недоступен")
+    email = f"{body.kind}-{uuid4().hex}{DEMO_EMAIL_SUFFIX}"
+    user_id = auth.user_id(email)
+    profile = usn.save_profile(template.model_copy(update={"email": email, "user_id": user_id}))
+    return {"token": auth.start_session(email), "user_id": user_id, "profile": profile}
 
 
 def bearer(authorization: str | None) -> str:

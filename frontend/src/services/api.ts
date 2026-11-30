@@ -138,6 +138,14 @@ export async function login(email: string, code: string): Promise<Profile> {
   if (profile) return profile;
   return saveProfile({});
 }
+export async function loginDemo(kind: 'player' | 'judge'): Promise<Profile> {
+  const result = await request<{ token: string; user_id: string; profile: ApiProfile }>('/auth/demo', json({ kind }));
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+    token: result.token, userId: result.user_id, email: result.profile.email,
+  }));
+  return mapProfile(result.profile);
+}
+
 export async function logout(): Promise<void> {
   try { if (session()) await request('/auth/logout', json({})); }
   finally { sessionStorage.removeItem(SESSION_KEY); }
