@@ -37,7 +37,7 @@ export function OrganizerLoginPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      await organizerLogin(email, password);
+      await organizerLogin(email.trim(), password.trim());
       navigate(target, { replace: true });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Не удалось войти');

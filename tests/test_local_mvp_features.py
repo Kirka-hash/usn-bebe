@@ -149,3 +149,15 @@ def test_gmail_code_delivery_and_token_reuse(monkeypatch):
         assert sent[-1]["To"] == recipient
         assert auth.verify(recipient, sent[-1].get_content().split()[-1])
     assert len(refreshes) == 1
+
+
+def test_organizer_login_trims_edges_only():
+    from backend.api.auth import OrganizerAuth
+
+    mail = "org@example.test"
+    auth = OrganizerAuth(mail, "  correct password  ")
+    assert auth.login(" " + mail, " correct password ")
+    assert auth.login(mail, "correct password")
+    assert auth.login(mail, "correctpassword") is None
+    assert auth.login(mail, "incorrect") is None
+    assert OrganizerAuth(mail, "  ").login(mail, "  ") is None

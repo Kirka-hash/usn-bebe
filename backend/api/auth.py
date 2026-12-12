@@ -89,13 +89,13 @@ class OrganizerAuth:
 
     def __init__(self, email: str, password: str):
         self.email = email.strip().lower()
-        self._password = password.encode()
+        self._password = password.strip().encode()
         self._sessions: set[str] = set()
 
     def login(self, email: str, password: str) -> str | None:
         if not self._password or email.strip().lower() != self.email:
             return None
-        if not secrets.compare_digest(password.encode(), self._password):
+        if not secrets.compare_digest(password.strip().encode(), self._password):
             return None
         token = secrets.token_urlsafe(32)
         self._sessions.add(token)
