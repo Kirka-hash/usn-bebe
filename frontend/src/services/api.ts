@@ -39,7 +39,7 @@ export function isSignedIn(): boolean { return Boolean(session()); }
 
 async function request<T>(path: string, init: RequestInit = {}, scope: 'participant' | 'organizer' = 'participant'): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const token = scope === 'organizer' ? sessionStorage.getItem(ORGANIZER_KEY) : session()?.token;
   if (token) headers.set('Authorization', `Bearer ${token}`);
   let response: Response;
@@ -182,10 +182,13 @@ export async function getOrganizerTournament(id: string): Promise<Tournament> {
   return mapTournament(competition);
 }
 
-export function importOrganizerArchive(file: File, schedule: string, answers: string, panelSize: string, reserve: string, expressReserve: string) {
+export function importOrganizerArchive(file: File, schedule: string, answers: string, panelSize: string, reserve: string, expressReserve: string, responses: FormDataEntryValue | null) {
   const query = new URLSearchParams({ schedule, answers, panel_size: panelSize, reserve, express_reserve: expressReserve });
-  return request<{ competition_id: string }>('/organizer/archives?' + query, {
-    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+  const body = new FormData();
+  body.append('file', file);
+  if (responses instanceof File && responses.size) body.append('answers_file', responses);
+  return request<{ competition_id: string; warnings: string[] }>('/organizer/archives?' + query, {
+    method: 'POST', body,
   }, 'organizer');
 }
 
@@ -273,7 +276,7 @@ export async function setEntryStatus(applicationId: string, status: Application[
 }
 
 export interface ReviewAssignment {
-  judge_id: string; collegium: string; score: number; reasons: string[];
+  judge_id: string; collegium: string; score: number | null; reasons: string[];
 }
 export interface ReviewPlan {
   id: string; title: string; start: string; end?: string; block_id?: string; complete: boolean;
@@ -302,6 +305,7 @@ export interface RegistrationBalance {
   strong_judges: number; needed_judges: number; unrated: number;
 }
 export interface ReviewState {
+  availability_only?: boolean;
   revision?: string;
   approved?: boolean;
   schedule?: NonNullable<Tournament['games']>;

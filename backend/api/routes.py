@@ -275,22 +275,43 @@ def organizer_competitions():
 
 @organizer.post("/archives")
 async def organizer_import_archive(
-    request: Request, schedule: str, answers: str, panel_size: int = 9, reserve: int = 0, express_reserve: int = 1,
+    request: Request, schedule: str = "", answers: str = "", panel_size: int = 9,
+    reserve: int = 3, express_reserve: int = 1,
 ):
     from backend.integrations.usn.archive import load_archive
+    from starlette.datastructures import UploadFile
 
-    contents = BytesIO()
-    async for chunk in request.stream():
-        if contents.tell() + len(chunk) > 8 * 1024 * 1024:
-            raise HTTPException(413, "Архив должен весить не больше 8 МБ.")
-        contents.write(chunk)
-    contents.seek(0)
+    limit = 8 * 1024 * 1024
+
+    async def read_file(upload):
+        if not isinstance(upload, UploadFile) or not upload.size:
+            raise HTTPException(422, "Выберите файл XLSX.")
+        if upload.size > limit:
+            raise HTTPException(413, "Каждый файл должен весить не больше 8 МБ.")
+        return BytesIO(await upload.read())
+
+    responses = None
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        async with request.form(max_files=2, max_fields=0) as form:
+            contents = await read_file(form.get("file"))
+            if "answers_file" in form:
+                responses = await read_file(form["answers_file"])
+    else:
+        # Compatible with the previous single-workbook client.
+        contents = BytesIO()
+        async for chunk in request.stream():
+            if contents.tell() + len(chunk) > limit:
+                raise HTTPException(413, "Архив должен весить не больше 8 МБ.")
+            contents.write(chunk)
+        contents.seek(0)
 
     def import_archive():
         comp, applications = load_archive(contents, schedule, answers, panel_size, reserve,
-                                          express_reserve=express_reserve)
+                                          express_reserve=express_reserve, answers_file=responses)
         usn.add_archive(comp, applications)
-        return {"competition_id": comp.id}
+        warnings = [] if any(a.judge_scores for a in applications) else [
+            "Оценок судей нет, подбор без учета баллов"]
+        return {"competition_id": comp.id, "warnings": warnings}
 
     try:
         return await run_in_threadpool(import_archive)

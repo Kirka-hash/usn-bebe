@@ -101,7 +101,7 @@ export function CollegeExplainPage() {
         <p className={styles.reason}>
           • Балл {expertAvg(target)} у обоих экспертов (ОС, КС) именно в этой коллегии
         </p>
-        <p className={styles.reason}>• Доступен весь блок 06:00–08:30</p>
+        <p className={styles.reason}>• Доступен весь временной слот 06:00–08:30</p>
         <p className={styles.reason}>• Нет конфликта: другой клуб, не тренер и не напарник игроков</p>
       </Card>
 

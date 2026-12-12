@@ -29,7 +29,7 @@ def deficit_options(proposal: PanelProposal) -> list[str]:
     if proposal.complete and not proposal.reserve_missing:
         return []
     options = [
-        "А: попросить судей соседнего блока прийти раньше или задержаться",
+        "А: попросить судей соседнего временного слота прийти раньше или задержаться",
         "Б: пригласить опытных судей, которые ещё не зарегистрировались",
     ]
     if proposal.reserve_missing:

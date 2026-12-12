@@ -71,11 +71,11 @@ export function ReviewPage() {
     const original = plan?.proposal.assignments.find(item => item.judge_id === judgeId);
     if (!plan || !original || !plan.proposal.reserve.includes(reserveId)) return;
     const score = plan.reserve_scores[reserveId]?.[original.collegium];
-    if (!score) return;
+    if (!score && !review.availability_only) return;
 
     const reserve = plan.proposal.reserve.filter(id => id !== reserveId);
     const assignments = plan.proposal.assignments.map(item => item.judge_id === judgeId ? {
-      ...item, judge_id: reserveId, score, reasons: ['общий резерв заменил судью после сбоя связи'],
+      ...item, judge_id: reserveId, score: score ?? null, reasons: ['общий резерв заменил судью после сбоя связи'],
     } : item);
     const reserveNeeded = Math.max(0, plan.proposal.reserve_size - reserve.length);
     const issues = review.issues.filter(issue => issue.game_id !== planId);
@@ -104,7 +104,7 @@ export function ReviewPage() {
     ...colleges.filter(([key]) => review?.plans.some(plan => key in plan.proposal.missing)).map(([key, title]) => ({
       key, title, width: 215, render: (p: ReviewPlan) => {
         const names = p.proposal.assignments.filter(a => a.collegium === key)
-          .map(a => a.judge_id + ' (' + a.score + ')').join(' · ');
+          .map(a => a.score == null ? a.judge_id : a.judge_id + ' (' + a.score + ')').join(' · ');
         const missing = p.proposal.missing[key] ?? 0;
         const status = coverageStatus(review?.issues.find(issue => issue.game_id === p.id));
         return <div>{names || '—'} {missing > 0 && <Chip variant={status.variant}>Не хватает {missing}</Chip>}</div>;
@@ -129,9 +129,9 @@ export function ReviewPage() {
       {approved && <Button variant="outline" onClick={() => void downloadApprovedReview(id).catch(() => setError('Не удалось скачать состав.'))}>Скачать состав</Button>}
     </div>
     {review && <>
-      <Note variant="info">Общий резерв участвует в поединке и может заменить основного судью любой коллегии. Подбор учитывает доступность, пересечения и оценки судей.</Note>
+      <Note variant="info">Общий резерв участвует в поединке и может заменить основного судью любой коллегии. Подбор учитывает доступность, пересечения и {review.availability_only ? 'проходит без учёта баллов' : 'оценки судей'}.</Note>
       {review.issues.length > 0 && <Note variant="warn">Закройте дефицит перед утверждением.</Note>}
-      {!!review.unplanned_games?.length && <Note variant="warn">Поединков без однозначного блока доступности: {review.unplanned_games.length}.</Note>}
+      {!!review.unplanned_games?.length && <Note variant="warn">Поединков без однозначного временного слота доступности: {review.unplanned_games.length}.</Note>}
       {!review.plans.length && <Note variant="info">Нет поединков с данными для расчёта.</Note>}
       <DataTable columns={columns} rows={prioritizedPlans(review)} rowKey={p => p.id} caption="Коллегии по поединкам" />
       <Card title="Объяснение">

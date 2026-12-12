@@ -35,10 +35,7 @@ def covers(windows, start, end):
     return any(begin <= start and end <= finish for begin, finish in windows)
 
 
-def load_archive(path: Path | BytesIO, schedule_sheet: str, answers_sheet: str, panel_size: int, reserve: int,
-                 *, express_reserve: int = 1):
-    if min(reserve, express_reserve) < 0 or panel_size not in (5, 7, 9):
-        raise ValueError("Для архива задайте состав 5, 7 или 9 судей и неотрицательный резерв.")
+def open_archive(path):
     try:
         with ZipFile(path) as contents:
             if sum(entry.file_size for entry in contents.infolist()) > 40 * 1024 * 1024:
@@ -46,15 +43,33 @@ def load_archive(path: Path | BytesIO, schedule_sheet: str, answers_sheet: str, 
         workbook = load_workbook(path, read_only=True, data_only=True)
     except (OSError, BadZipFile, InvalidFileException, KeyError) as exc:
         raise ValueError("Не удалось открыть архив USN.") from exc
-    try:
-        return read_archive(workbook, schedule_sheet, answers_sheet, panel_size, reserve, express_reserve)
-    except KeyError as exc:
-        raise ValueError("В архиве отсутствует лист расписания, ответов или оценок ОС/КС.") from exc
-    finally:
-        workbook.close()
+    return workbook
 
 
-def read_archive(workbook, schedule_sheet, answers_sheet, panel_size, reserve, express_reserve):
+def load_archive(path: Path | BytesIO, schedule_sheet: str, answers_sheet: str, panel_size: int, reserve: int,
+                 *, express_reserve: int = 1, answers_file: Path | BytesIO | None = None):
+    if min(reserve, express_reserve) < 0 or panel_size not in (5, 7, 9):
+        raise ValueError("Для архива задайте состав 5, 7 или 9 судей и неотрицательный резерв.")
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        workbook = open_archive(path)
+        stack.callback(workbook.close)
+        responses = workbook
+        if answers_file is not None:
+            responses = open_archive(answers_file)
+            stack.callback(responses.close)
+            if len(responses.sheetnames) == 1:
+                answers_sheet = responses.sheetnames[0]
+            elif not answers_sheet:
+                raise ValueError("Укажите лист ответов судей во втором файле.")
+        if not schedule_sheet and len(workbook.sheetnames) == 1:
+            schedule_sheet = workbook.sheetnames[0]
+        if schedule_sheet not in workbook or (answers_sheet and answers_sheet not in responses):
+            raise ValueError("Проверьте названия листов расписания и ответов судей.")
+        return read_archive(workbook, schedule_sheet, answers_sheet, panel_size, reserve, express_reserve, responses)
+
+
+def read_archive(workbook, schedule_sheet, answers_sheet, panel_size, reserve, express_reserve, responses):
     title, games, historical_judges = read_timing(workbook[schedule_sheet])
     tournament_id = "archive-" + sha256(f"{title}:{games[0].start.date()}".encode()).hexdigest()[:12]
     mixed = len({game.panel_size for game in games if game.panel_size}) > 1
@@ -68,7 +83,7 @@ def read_archive(workbook, schedule_sheet, answers_sheet, panel_size, reserve, e
                                   open_roles={}, deadlines={}, days=days, games=games)
         return competition, []
 
-    return read_judges(workbook, answers_sheet, panel_size, reserve, title, games, historical_judges,
+    return read_judges(workbook, responses, answers_sheet, panel_size, reserve, title, games, historical_judges,
                        tournament_id, mixed)
 
 
@@ -103,20 +118,27 @@ def read_timing(sheet):
     return title, games, historical_judges
 
 
-def read_judges(workbook, answers_sheet, panel_size, reserve, title, games, historical_judges, tournament_id, mixed):
+def read_judges(workbook, responses, answers_sheet, panel_size, reserve, title, games, historical_judges, tournament_id, mixed):
     ratings = defaultdict(lambda: defaultdict(list))
     for sheet in ("Оценки ОС", "Оценки КС"):
-        for judge, *scores in workbook[sheet].iter_rows(min_row=2, max_col=5, values_only=True):
+        source = workbook if sheet in workbook else responses
+        if sheet not in source:
+            continue
+        for judge, *scores in source[sheet].iter_rows(min_row=2, max_col=5, values_only=True):
             if match := JUDGE.search(str(judge or "")):
                 for college, score in zip(Collegium, scores):
                     if isinstance(score, (int, float)) and 1 <= score <= 3:
                         ratings[match[0]][college].append(score)
 
-    rows = workbook[answers_sheet].values
+    rows = responses[answers_sheet].values
     header = next(rows, ())
     dated_columns = {}
     for index, cell in enumerate(header):
-        if "зарегистрировать меня" in str(cell).lower() and (date := ANSWER_DATE.search(str(cell))):
+        if "зарегистрировать меня" not in str(cell).lower():
+            continue
+        if date := DATE_IN_ANSWER.search(str(cell)):
+            dated_columns[index] = datetime.strptime(date[1], "%d.%m.%Y").date()
+        elif date := ANSWER_DATE.search(str(cell)):
             dated_columns[index] = datetime(int(date[3]), MONTHS.index(date[2].lower()) + 1, int(date[1])).date()
     judge_column = next((index for index, cell in enumerate(header)
                          if "фамилия имя" in str(cell).lower()), None)

@@ -242,7 +242,7 @@ export interface CollegePanel {
   collegeId: string;
   /** Судьи панели с баллом по коллегии (среднее ОС/КС) */
   judges: Array<{ judgeId: string; score: string }>;
-  /** Если судей не хватает (дефицит блока) */
+  /** Если судей не хватает (дефицит временного слота) */
   shortage?: number;
 }
 
@@ -320,7 +320,7 @@ export const ISSUE_DUELS: IssueDuel[] = [
     blockId: 'b2',
     risk: 'не хватает 2',
     riskVariant: 'red',
-    reason: 'в блоке 10 судей из 12',
+    reason: 'в временном слоте 10 судей из 12',
   },
   {
     id: 'd-half',
@@ -328,7 +328,7 @@ export const ISSUE_DUELS: IssueDuel[] = [
     blockId: 'b4',
     risk: 'не хватает 5',
     riskVariant: 'red',
-    reason: 'в блоке 7 из 12, финальная стадия',
+    reason: 'в временном слоте 7 из 12, финальная стадия',
   },
   {
     id: 'd-qf',
@@ -349,7 +349,7 @@ export interface IssueCandidate {
 
 export interface IssueVariant {
   kind: 'А' | 'Б' | 'В';
-  /** Заголовок карточки, «попросить судей соседнего блока задержаться» */
+  /** Заголовок карточки, «попросить судей соседнего временного слота задержаться» */
   title: string;
   candidates: IssueCandidate[];
   /** Текст после списка кандидатов (иаконный для варианта В) */
@@ -362,10 +362,10 @@ export const ISSUE_VARIANTS: Record<string, IssueVariant[]> = {
   d3: [
     {
       kind: 'А',
-      title: 'попросить судей соседнего блока задержаться',
+      title: 'попросить судей соседнего временного слота задержаться',
       accent: 'green',
       candidates: [
-        { judgeId: 'JUDGE_018', detail: '(Отправляющие, 3/3) — в блоке до 08:30, судил 4 поединка' },
+        { judgeId: 'JUDGE_018', detail: '(Отправляющие, 3/3) — в временном слоте до 08:30, судил 4 поединка' },
         { judgeId: 'JUDGE_113', detail: '(Нанимающиеся, 2/2) — свободен с 09:00' },
       ],
     },
@@ -391,7 +391,7 @@ export const ISSUE_VARIANTS: Record<string, IssueVariant[]> = {
   'd-half': [
     {
       kind: 'А',
-      title: 'попросить судей соседнего блока задержаться',
+      title: 'попросить судей соседнего временного слота задержаться',
       accent: 'green',
       candidates: [
         { judgeId: 'JUDGE_013', detail: '(Нанимающиеся, 2/2) — судит 1/4 финала 21.03, задержится на утро 22.03' },

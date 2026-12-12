@@ -29,13 +29,13 @@ export function shortJudgeId(judgeId: string): string {
   return judgeId.replace(/^JUDGE_/, 'J_');
 }
 
-/** Подпись блока: «блок», «блока», «блоков» */
+/** Подпись временного слота: «временной слот», «временного слота», «временных слотов» */
 export function blockWord(n: number): string {
   const mod10 = n % 10;
   const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return 'блок';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'блока';
-  return 'блоков';
+  if (mod10 === 1 && mod100 !== 11) return 'временной слот';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'временного слота';
+  return 'временных слотов';
 }
 
 /** Подпись игрока: «игрок», «игрока», «игроков» */

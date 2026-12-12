@@ -37,9 +37,9 @@ export function CompetitionsPage() {
     try {
       const result = await importOrganizerArchive(file, String(fields.get('schedule')).trim(),
         String(fields.get('answers')).trim(), String(fields.get('panel')), String(fields.get('reserve')),
-        String(fields.get('expressReserve')));
+        String(fields.get('expressReserve')), fields.get('responses'));
       await refresh();
-      navigate('/organizer/competitions/' + result.competition_id + '/availability');
+      navigate('/organizer/competitions/' + result.competition_id + '/availability', { state: { warnings: result.warnings } });
     } catch (error) {
       setImportError(error instanceof Error ? error.message : 'Не удалось загрузить архив.');
     } finally {
@@ -113,8 +113,9 @@ export function CompetitionsPage() {
         <summary>Тест на обезличенном архиве Excel</summary>
         <form onSubmit={event => void importArchive(event)}>
           <label>Архив Excel <input name="archive" type="file" accept=".xlsx" required /></label>
-          <label>Лист расписания <input name="schedule" maxLength={31} required /></label>
-          <label>Лист ответов судей <input name="answers" maxLength={31} placeholder="Пусто для просмотра расписания" /></label>
+          <label>Файл ответов судей (если отдельно) <input name="responses" type="file" accept=".xlsx" /></label>
+          <label>Лист расписания <input name="schedule" maxLength={31} placeholder="Если несколько листов" /></label>
+          <label>Лист ответов судей <input name="answers" maxLength={31} placeholder="Для одной вкладки отдельно не нужен" /></label>
           <label>Судей в составе <select name="panel" defaultValue="9">
             <option value="9">9</option><option value="7">7</option><option value="5">5</option>
           </select></label>

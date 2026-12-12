@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { COLLEGE_SHORT, JUDGE_SCORES, STATUS_LABELS } from '@/data/mock';
 import type { Application, Tournament } from '@/types';
 import { avgScore } from '@/utils/judges';
@@ -164,7 +164,7 @@ function Overview({ tournament, entries }: { tournament: Tournament; entries: Ap
     <Note variant="info">
       Предварительный состав по текущим заявкам. Зелёный — внимания не требует, жёлтый — поможет помощник, красный — нужен ручной разбор.
     </Note>
-    {!!review.unplanned_games?.length && <Note variant="warn">Поединков без однозначного блока доступности: {review.unplanned_games.length}.</Note>}
+    {!!review.unplanned_games?.length && <Note variant="warn">Поединков без однозначного временного слота доступности: {review.unplanned_games.length}.</Note>}
     <div className={styles.overview}>
       <DataTable caption="Судейские составы поединков" columns={columns} rows={plans} rowKey={plan => plan.id} />
     </div>
@@ -224,6 +224,7 @@ function Candidates({ tournament, entries }: { tournament: Tournament; entries: 
 }
 
 export function AvailabilityPage() {
+  const warnings: string[] = useLocation().state?.warnings ?? [];
   const { id = '' } = useParams<{ id: string }>();
   const { tournaments, organizerEntries } = useApp();
   const [view, setView] = useState<View>('overview');
@@ -248,6 +249,7 @@ export function AvailabilityPage() {
   return (
     <Screen>
       <ScreenHeader code="O3" title="Доступность судей" subtitle={tournament?.name} />
+      {warnings.map(message => <Note key={message} variant="info">{message}</Note>)}
       <OrganizerTabs tournamentId={id} active="availability" />
       {!tournament ? <Note variant="err">Турнир не найден.</Note> : <>
         <div className={styles.actions} role="group" aria-label="Виды доступности судей">

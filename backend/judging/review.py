@@ -171,8 +171,11 @@ def review_state(competition: Competition, entries: list[Application], invitatio
         if invitation.confirmed_at is not None and invitation.application_id.startswith("usn-"):
             confirmed_slots.setdefault(invitation.application_id, set()).add(invitation.block_id)
     applications, judges = {}, {}
+    availability_only = competition.id.startswith("archive-") and not any(
+        entry.judge_scores for entry in entries if entry.role == Role.VOTER)
     for application in applications_by_id.values():
         judge = candidate(application, competition.review_demo)
+        judge.availability_only = availability_only
         applications[judge.judge_id] = application
         judges[judge.judge_id] = judge
     slots = {judge_id: set(app.availability_block_ids) | confirmed_slots.get(app.id, set())
@@ -228,7 +231,7 @@ def review_state(competition: Competition, entries: list[Application], invitatio
                 for key, original in proposals.items() if key != game.id
             )
         can_resolve = target.complete and not target.reserve_missing and bool(suggestions) and preserves_other_games
-        unrated = sum(not any(judges[judge_id].scores.get(college, 0) for college in COMPOSITIONS[game.panel_size])
+        unrated = 0 if availability_only else sum(not any(judges[judge_id].scores.get(college, 0) for college in COMPOSITIONS[game.panel_size])
                       for judge_id in available)
         remaining = {
             "needed": sum(target.missing.values()),
@@ -241,7 +244,7 @@ def review_state(competition: Competition, entries: list[Application], invitatio
                        "suggestions": [item for item in suggestions if (game.block_id, item["id"]) not in pending_slots],
                        "can_resolve": can_resolve})
 
-    return {"plans": plans, "issues": issues,
+    return {"availability_only": availability_only, "plans": plans, "issues": issues,
             "schedule": competition.games,
             "unplanned_games": [game.id for game in competition.games if game.id not in game_blocks],
             "panel_size": max((game.panel_size for game in games), default=0),

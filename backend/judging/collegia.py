@@ -54,12 +54,13 @@ class JudgeCandidate(BaseModel):
     # (правило объединения выбрала команда, заказчик 10.11: «решать вам»).
     scores: dict[Collegium, float]
     club: str = ""
+    availability_only: bool = False
 
 
 class Assignment(BaseModel):
     judge_id: str
     collegium: Collegium
-    score: float
+    score: float | None
     reasons: list[str] = Field(default_factory=list)
 
 
@@ -109,8 +110,8 @@ def propose_panel(
         scores = [judge.scores.get(college, 0.0) for college in colleges]
         strengths = sum(score >= STRONG_SCORE for score in scores)
         choices = [(i, (int(judge.judge_id in preferred), score, -strengths, 0.0))
-                   for i, score in enumerate(scores) if score > 0]
-        if all(score > 0 for score in scores):
+                   for i, score in enumerate(scores) if score > 0 or judge.availability_only]
+        if judge.availability_only or all(score > 0 for score in scores):
             choices.append((reserve_index, (int(judge.judge_id in preferred), 0.0, 0, min(scores))))
         next_states = states.copy()
         for count, (quality, picks) in states.items():
@@ -131,6 +132,10 @@ def propose_panel(
             reserve.append(judge.judge_id)
             continue
         college = colleges[index]
+        if judge.availability_only:
+            assignments.append(Assignment(judge_id=judge.judge_id, collegium=college, score=None,
+                                          reasons=["Доступен в это время, подбор без учёта баллов"]))
+            continue
         score = judge.scores[college]
         best_score = max(judge.scores.get(key, 0) for key in colleges)
         reasons = [f"балл {score:.1f} в коллегии"]
