@@ -76,6 +76,7 @@ export function ProfilePage() {
   return (
     <Screen>
       <ScreenHeader code="U2a" title="Профиль участника" />
+      <Note variant="info">Сохраните контактные и личные данные, чтобы они подставлялись в новые заявки на турниры. Доступность судьи выбирается в заявке конкретного турнира.</Note>
 
       <div className="participant-form-grid">
         <Field label="Фамилия" name="lastName" mark required autoComplete="family-name" value={form.lastName} onChange={set('lastName')} error={errors.lastName} />

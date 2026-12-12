@@ -20,10 +20,10 @@ export function JudgeSchedule({ slots, title = "Выбранное время с
   const multipleDays = first && end && first.toISOString().slice(0, 10) !== end.toISOString().slice(0, 10);
   const label = (value: Date) => (multipleDays ? date.format(value) + ' ' : '') + clock.format(value);
   return <Card title={title}>
-    {first && end && ranges.length === slots.length && <p>
-      С {label(first)} до {label(end)} UTC{gaps ? ' · с перерывами' : ''}
+    {first && end && !gaps && ranges.length === slots.length && <p>
+      С {label(first)} до {label(end)} UTC
     </p>}
-    <details className={styles.schedule} open={ranges.length !== slots.length ? true : undefined}>
+    <details className={styles.schedule} open={gaps || ranges.length !== slots.length ? true : undefined}>
       <summary>Показать выбранные временные слоты</summary>
       <ul>{slots.map(slot => <li key={slot.id}>{slot.time} · {slot.title}</li>)}</ul>
     </details>

@@ -38,7 +38,7 @@ export interface Tournament {
   availabilityBlocks: AvailabilityBlock[];
   /** Расписание для сохранённых заявок, включая заполненные слоты */
   allAvailabilityBlocks?: AvailabilityBlock[];
-  games?: { id: string; start: string; end?: string | null; title?: string | null }[];
+  games?: { id: string; start: string; end?: string | null; title?: string | null; panel_size?: number | null; reserve?: number | null }[];
   players: TournamentPlayer[];
 }
 

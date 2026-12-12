@@ -62,7 +62,7 @@ export function EntriesPage() {
     return [{ key, name, apps, visibleApps }];
   });
 
-  const pending = (row: EntryRow) => row.visibleApps.filter(app => app.status === 'received');
+  const pending = (row: EntryRow) => row.visibleApps.filter(app => app.status === 'received' && !app.id.startsWith('usn-'));
   const visiblePending = filtered.flatMap(pending);
   const selected = visiblePending.filter(app => selectedIds.includes(app.id));
   const allSelected = visiblePending.length > 0 && selected.length === visiblePending.length;
@@ -104,7 +104,7 @@ export function EntriesPage() {
       return player.partnerId ? 'Напарник: ' + player.partnerId : player.note ?? 'Напарник не указан';
     }
     const judge = row.apps.find(app => app.role === 'judge');
-    return judge ? ['Временные слоты: ' + judge.availabilityBlockIds.length, judge.form.position].filter(Boolean).join(' · ') : '—';
+    return judge ? (judge.availabilityBlockIds.length ? 'Доступность в карточке' : 'Доступность не указана') : '—';
   }
 
   const columns: DataTableColumn<EntryRow>[] = [
@@ -132,7 +132,7 @@ export function EntriesPage() {
       render: row => <Link to={'/organizer/entries/' + row.visibleApps[0]?.id} className={styles.entryLink}>{row.name}</Link>,
     },
     { key: 'role', title: 'Роль', width: 145, render: row => row.apps.map(app => ROLE_LABELS[app.role]).join(' + ') },
-    { key: 'links', title: 'Связи / доп. данные', width: 245, render: links },
+    { key: 'links', title: 'Связи и доступность', width: 245, render: links },
     {
       key: 'status', title: 'Статус', width: 165,
       render: row => row.visibleApps.map(app => (
@@ -144,7 +144,8 @@ export function EntriesPage() {
     },
     {
       key: 'actions', title: 'Действия', width: 260,
-      render: row => <span className={styles.cellChips}>
+      render: row => <span className={styles.cellChips} role="group" aria-label={'Действия по заявке: ' + row.name}>
+        {row.visibleApps.some(app => app.id.startsWith('usn-')) && <small>Статус меняется в USN</small>}
         {pending(row).length > 0 && <>
           <Button variant="greenSoft" disabled={busy} onClick={() => void changeStatus(pending(row), 'confirmed')}>Подтвердить</Button>
           <Button variant="dangerSoft" disabled={busy} onClick={() => void changeStatus(pending(row), 'rejected')}>Отклонить</Button>

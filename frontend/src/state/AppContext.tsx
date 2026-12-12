@@ -39,14 +39,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     setLoadError(null);
-    const [p, ts, org] = await Promise.all([
+    const [p, org] = await Promise.all([
       api.getProfile(),
-      api.getTournaments(),
       api.getOrganizerAuth(),
     ]);
-    const [apps, entries] = await Promise.all([
+    const [apps, entries, ts] = await Promise.all([
       api.getApplications(),
       org ? api.getOrganizerApplications() : Promise.resolve([]),
+      org ? api.getOrganizerTournaments() : api.getTournaments(),
     ]);
     setProfile(p); setApplications(apps); setOrganizerEntries(entries);
     setTournaments(ts); setOrganizerAuth(org);
@@ -99,7 +99,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const organizerLogin = useCallback(async (email: string, password: string) => {
     const auth = await api.organizerLogin(email, password);
-    setOrganizerEntries(await api.getOrganizerApplications());
+    const [entries, ts] = await Promise.all([api.getOrganizerApplications(), api.getOrganizerTournaments()]);
+    setOrganizerEntries(entries);
+    setTournaments(ts);
     setOrganizerAuth(auth);
     return auth;
   }, []);
@@ -108,6 +110,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void api.organizerLogout().catch(() => {});
     setOrganizerEntries([]);
     setOrganizerAuth(null);
+    void api.getTournaments().then(setTournaments).catch(() => {});
   }, []);
 
   const value = useMemo<AppState>(

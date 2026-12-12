@@ -10,12 +10,12 @@ import { Chip } from '@/components/ui/Chip';
 import { Note } from '@/components/ui/Note';
 import { DataTable } from '@/components/ui/DataTable';
 import type { DataTableColumn } from '@/components/ui/DataTable';
-import { getReview } from '@/services/api';
+import { getOrganizerTournament, getReview } from '@/services/api';
 import type { RegistrationBalance, ReviewPlan, ReviewState } from '@/services/api';
 import { useApp } from '@/state/AppContext';
 import { OrganizerTabs } from './OrganizerTabs';
 import { participantName } from './entryNames';
-import { coverageStatus } from './coverageStatus';
+import { coverageStatus, prioritizedPlans } from './coverageStatus';
 import styles from './AvailabilityPage.module.css';
 
 type View = 'overview' | 'registered' | 'candidates';
@@ -61,9 +61,9 @@ function Balance({ review }: { review: ReviewState }) {
   if (!review.judge_registration_open || !rows.length) return null;
 
   const columns: DataTableColumn<RegistrationBalance>[] = [
-    { key: 'time', title: 'Временной слот (UTC)', width: 260,
+    { key: 'time', title: 'Поединок (UTC)', width: 260,
       render: row => <div>{gameTime(row.start, row.end)}<br />{row.title}</div> },
-    ...POSITIONS.filter(([id]) => Object.hasOwn(rows[0]?.colleges ?? {}, id))
+    ...POSITIONS.filter(([id]) => rows.some(row => Object.hasOwn(row.colleges, id)))
       .map(([id, label]): DataTableColumn<RegistrationBalance> => ({
         key: id, title: label, width: 140, render: row => {
           const group = row.colleges[id];
@@ -85,18 +85,17 @@ function Balance({ review }: { review: ReviewState }) {
       Считаем заявки с оценкой от {review.strong_score} баллов. Судья может учитываться в нескольких коллегиях,
       поэтому отдельно показано число разных судей.
     </Note>
-    <DataTable caption="Баланс коллегий по временным слотам" columns={columns} rows={rows} rowKey={row => row.block_id} />
+    <DataTable caption="Баланс коллегий по поединкам" columns={columns} rows={rows} rowKey={row => row.game_id} />
   </Card>;
 }
 
 function Overview({ tournament, entries }: { tournament: Tournament; entries: Application[] }) {
-  const { id, reviewDemo } = tournament;
+  const { id } = tournament;
   const [review, setReview] = useState<ReviewState | null>(null);
-  const [loading, setLoading] = useState(Boolean(reviewDemo));
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    if (!reviewDemo) return;
     let active = true;
     setLoading(true);
     setError(false);
@@ -108,24 +107,26 @@ function Overview({ tournament, entries }: { tournament: Tournament; entries: Ap
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [id, reviewDemo, entries]);
+  }, [id, entries]);
 
   if (loading) return <Note variant="info">Загружаем составы поединков…</Note>;
   if (error) return <Note variant="err">Не удалось загрузить составы поединков.</Note>;
-  if (!review) {
-    const games = [...(tournament.games ?? [])].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-    return <>
-      <Note variant="info">{games.length ? 'Расписание загружено. Данных для показа судейского состава пока нет.' : 'Расписание поединков пока недоступно.'}</Note>
-      {games.length > 0 && <DataTable caption="Расписание поединков" rows={games} rowKey={game => game.id} columns={[
+  const games = [...(review?.schedule ?? tournament.games ?? [])].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const schedule = games.length > 0
+    ? <DataTable caption="Расписание поединков" rows={games} rowKey={game => game.id} columns={[
         { key: 'time', title: 'Время (UTC)', width: 225, render: game => gameTime(game.start, game.end) },
         { key: 'game', title: 'Поединок', width: 290, render: game => game.title || 'Поединок' },
-      ]} />}
-    </>;
+        { key: 'panel', title: 'Состав и резерв', width: 160, render: game => game.panel_size
+          ? game.panel_size + (game.reserve != null ? ' + ' + game.reserve : '') : '—' },
+      ]} />
+    : <Note variant="info">Расписание поединков пока недоступно.</Note>;
+  if (!review?.plans.length) {
+    return <>{games.length > 0 && <Note variant="info">Расписание загружено. Для расчёта составов нужны интервалы доступности судей.</Note>}{schedule}</>;
   }
 
   const entriesById = new Map(entries.map(entry => [entry.id, entry]));
   const issues = new Map(review.issues.map(issue => [issue.game_id, issue]));
-  const plans = [...review.plans].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const plans = prioritizedPlans(review);
   const seats = new Map(plans.map(plan => [plan.id, judgeSeats(plan)]));
 
   function position(plan: ReviewPlan, label: string, judgeId?: string) {
@@ -150,12 +151,12 @@ function Overview({ tournament, entries }: { tournament: Tournament; entries: Ap
       key: 'judge' + index, title: 'Судья ' + (index + 1), width: 140,
       render: plan => {
         const seat = seats.get(plan.id)?.[index];
-        return position(plan, seat?.label ?? '', seat?.id);
+        return seat ? position(plan, seat.label ?? '', seat.id) : '—';
       },
     })),
     ...Array.from({ length: review.reserve }, (_, index): DataTableColumn<ReviewPlan> => ({
       key: 'reserve' + index, title: 'Резерв ' + (index + 1), width: 140,
-      render: plan => position(plan, 'Резерв', plan.proposal.reserve[index]),
+      render: plan => index < plan.proposal.reserve_size ? position(plan, 'Резерв', plan.proposal.reserve[index]) : '—',
     })),
   ];
 
@@ -163,10 +164,12 @@ function Overview({ tournament, entries }: { tournament: Tournament; entries: Ap
     <Note variant="info">
       Предварительный состав по текущим заявкам. Зелёный — внимания не требует, жёлтый — поможет помощник, красный — нужен ручной разбор.
     </Note>
-    <Balance review={review} />
+    {!!review.unplanned_games?.length && <Note variant="warn">Поединков без однозначного блока доступности: {review.unplanned_games.length}.</Note>}
     <div className={styles.overview}>
       <DataTable caption="Судейские составы поединков" columns={columns} rows={plans} rowKey={plan => plan.id} />
     </div>
+    {!!review.unplanned_games?.length && <Card title="Полное расписание">{schedule}</Card>}
+    <Balance review={review} />
   </>;
 }
 
@@ -225,6 +228,17 @@ export function AvailabilityPage() {
   const { tournaments, organizerEntries } = useApp();
   const [view, setView] = useState<View>('overview');
   const tournament = tournaments.find(t => t.id === id);
+  const [detail, setDetail] = useState<Tournament>();
+  const [detailError, setDetailError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setDetailError(false);
+    if (view === 'registered' && id) {
+      void getOrganizerTournament(id).then(data => { if (active) setDetail(data); })
+        .catch(() => { if (active) setDetailError(true); });
+    }
+    return () => { active = false; };
+  }, [id, view]);
   const entries = useMemo(
     () => organizerEntries.filter(entry => entry.tournamentId === id && entry.role === 'judge'),
     [organizerEntries, id],
@@ -241,7 +255,9 @@ export function AvailabilityPage() {
             aria-pressed={view === item.id} onClick={() => setView(item.id)}>{item.label}</Button>)}
         </div>
         {view === 'overview' && <Overview key={id} tournament={tournament} entries={entries} />}
-        {view === 'registered' && <Registered key={id} tournament={tournament} entries={active} />}
+        {view === 'registered' && (detail?.id === id
+          ? <Registered key={id} tournament={detail} entries={active} />
+          : <Note variant={detailError ? 'err' : 'info'}>{detailError ? 'Не удалось загрузить доступность судей.' : 'Загружаем доступность судей…'}</Note>)}
         {view === 'candidates' && <Candidates tournament={tournament} entries={entries} />}
       </>}
     </Screen>

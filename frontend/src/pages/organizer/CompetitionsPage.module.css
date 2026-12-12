@@ -16,3 +16,10 @@
   align-items: center;
   gap: 6px;
 }
+
+.importArchive { width: 100%; }
+.importArchive summary { cursor: pointer; color: var(--color-navy); }
+.importArchive form { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; align-items: end; }
+.importArchive label { display: grid; gap: 4px; max-width: 100%; }
+.importArchive input,
+.importArchive select { min-height: 36px; max-width: 100%; padding: 4px 8px; }

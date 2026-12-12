@@ -84,6 +84,27 @@ def test_catalog_reads_later_pages():
     assert [item.id for item in make_client(stand).list_competitions()] == ["1", "2"]
 
 
+def test_reads_multi_slot_applications_and_ratings(tmp_path):
+    ratings = tmp_path / "ratings.json"
+    ratings.write_text('{"42":{"express":3}}', encoding="utf-8")
+
+    def stand(request):
+        assert request.method == "GET"
+        assert request.url.params["competition_id"] == "14"
+        return httpx.Response(200, json=[{
+            "id": 8, "competition_id": 14, "user_id": 42, "role": "voter", "status": "approved",
+            "time_slot_id": 21, "time_slot_ids": [21, 22], "created_at": "2030-03-20T08:00:00Z",
+        }])
+
+    client = HttpUSNClient("https://stand.example/api", "", "", ratings_path=ratings,
+                           transport=httpx.MockTransport(stand))
+    [application] = client.list_external_applications("14")
+    assert application.id == "usn-8"
+    assert application.availability_block_ids == ["21", "22"]
+    assert application.judge_scores == {"express": 3}
+    assert client.list_applications("14") == []
+
+
 @pytest.mark.parametrize("upstream_status, expected", [(404, 404), (401, 502), (503, 502)])
 def test_maps_stand_errors_in_api(monkeypatch, upstream_status, expected):
     monkeypatch.setattr(routes, "usn", make_client(lambda request: httpx.Response(upstream_status)))

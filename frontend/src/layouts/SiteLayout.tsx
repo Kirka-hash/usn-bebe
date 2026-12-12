@@ -38,8 +38,8 @@ export function SiteLayout() {
         <Outlet />
       </div>
       <footer className={`${styles.footer} ${organizerDashboard ? styles.wide : styles.compact}`}>
-        <span>USN · Турниры</span>
-        <NavLink to="/">К списку турниров</NavLink>
+        <a href="https://competition.usnexpert.com/tournaments">© Universal School of Negotiations</a>
+        <p>Материалы школы защищены авторским правом. Использование допускается с разрешения школы и указанием автора и редактора.</p>
       </footer>
     </div>
   );

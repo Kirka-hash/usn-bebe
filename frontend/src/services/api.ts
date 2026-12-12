@@ -39,7 +39,7 @@ export function isSignedIn(): boolean { return Boolean(session()); }
 
 async function request<T>(path: string, init: RequestInit = {}, scope: 'participant' | 'organizer' = 'participant'): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body) headers.set('Content-Type', 'application/json');
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const token = scope === 'organizer' ? sessionStorage.getItem(ORGANIZER_KEY) : session()?.token;
   if (token) headers.set('Authorization', `Bearer ${token}`);
   let response: Response;
@@ -130,7 +130,7 @@ export async function searchPlayers(search: string): Promise<TournamentPlayer[]>
   return (await request<ApiPlayer[]>(`/players?search=${encodeURIComponent(search)}`)).map(p => mapPlayer(p));
 }
 
-export async function requestCode(email: string): Promise<void> { await request('/auth/request-code', json({ email })); }
+export async function requestCode(email: string) { return request<{ sent: boolean; channel: 'email' | 'log' }>('/auth/request-code', json({ email })); }
 export async function login(email: string, code: string): Promise<Profile> {
   const result = await request<{ token: string; user_id: string }>('/auth/verify', json({ email, code }));
   sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: result.token, userId: result.user_id, email }));
@@ -173,9 +173,25 @@ export async function getApplications(): Promise<Application[]> {
   if (!current) return [];
   return (await request<ApiApplication[]>(`/users/${current.userId}/applications`)).map(mapApplication);
 }
+export async function getOrganizerTournaments(): Promise<Tournament[]> {
+  return (await request<ApiCompetition[]>('/organizer/competitions', {}, 'organizer')).map(c => mapTournament(c));
+}
+
+export async function getOrganizerTournament(id: string): Promise<Tournament> {
+  const competition = await request<ApiCompetition>(`/organizer/competitions/${encodeURIComponent(id)}`, {}, 'organizer');
+  return mapTournament(competition);
+}
+
+export function importOrganizerArchive(file: File, schedule: string, answers: string, panelSize: string, reserve: string, expressReserve: string) {
+  const query = new URLSearchParams({ schedule, answers, panel_size: panelSize, reserve, express_reserve: expressReserve });
+  return request<{ competition_id: string }>('/organizer/archives?' + query, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+  }, 'organizer');
+}
+
 export async function getOrganizerApplications(): Promise<Application[]> {
   if (!sessionStorage.getItem(ORGANIZER_KEY)) return [];
-  const competitions = await request<ApiCompetition[]>('/competitions');
+  const competitions = await request<ApiCompetition[]>('/organizer/competitions', {}, 'organizer');
   const groups = await Promise.all(competitions.map(c => request<ApiApplication[]>(
     `/organizer/competitions/${encodeURIComponent(c.id)}/applications`, {}, 'organizer')));
   return groups.flat().map(mapApplication);
@@ -261,9 +277,10 @@ export interface ReviewAssignment {
 }
 export interface ReviewPlan {
   id: string; title: string; start: string; end?: string; block_id?: string; complete: boolean;
+  block_start?: string; block_end?: string;
   judge_scores: Record<string, Record<string, number>>;
   reserve_scores: Record<string, Record<string, number>>;
-  proposal: { assignments: ReviewAssignment[]; reserve: string[]; missing: Record<string, number> };
+  proposal: { panel_size: number; reserve_size: number; assignments: ReviewAssignment[]; reserve: string[]; missing: Record<string, number> };
 }
 export interface ReviewSuggestion {
   id: string; label: string; reserve: boolean; collegium?: string; score?: number;
@@ -275,15 +292,35 @@ export interface ReviewInvitation {
 export interface ReviewIssue {
   game_id: string; block_id: string; needed: number; reserve_needed: number; suggestions: ReviewSuggestion[]; pending_count?: number;
   can_resolve: boolean;
+  unrated?: number;
+  remaining_if_confirmed?: { needed: number; reserve_needed: number } | null;
 }
 export interface RegistrationBalance {
+  game_id: string;
   block_id: string; title: string; start: string; end: string;
   colleges: Record<string, { strong: number; needed: number }>;
   strong_judges: number; needed_judges: number; unrated: number;
 }
 export interface ReviewState {
+  revision?: string;
+  approved?: boolean;
+  schedule?: NonNullable<Tournament['games']>;
   plans: ReviewPlan[]; issues: ReviewIssue[]; panel_size: number; reserve: number; judges: Record<string, string>;
-  invitations?: ReviewInvitation[]; registration_balance?: RegistrationBalance[]; judge_registration_open?: boolean; strong_score?: number;
+  unplanned_games?: string[]; invitations?: ReviewInvitation[]; registration_balance?: RegistrationBalance[]; judge_registration_open?: boolean; strong_score?: number;
+}
+export function approveReview(id: string, revision: string) {
+  return request<{ approved: boolean }>(`/organizer/competitions/${encodeURIComponent(id)}/review/approve`,
+    json({ revision }), 'organizer');
+}
+
+export async function downloadApprovedReview(id: string) {
+  const data = await request<unknown>(`/organizer/competitions/${encodeURIComponent(id)}/review/approved`, {}, 'organizer');
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'usn-panel-' + id + '.json';
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export async function getReview(id: string): Promise<ReviewState | null> {
   try { return await request<ReviewState>(`/organizer/competitions/${encodeURIComponent(id)}/review`, {}, 'organizer'); }

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   COLLEGE_ORDER,
@@ -17,6 +18,8 @@ import { Note } from '@/components/ui/Note';
 import { DataTable } from '@/components/ui/DataTable';
 import type { DataTableColumn } from '@/components/ui/DataTable';
 import { useApp } from '@/state/AppContext';
+import { getOrganizerTournament } from '@/services/api';
+import type { Tournament } from '@/types';
 import { advisedPlayerNames } from './entryNames';
 import styles from './EntryCardPage.module.css';
 
@@ -43,7 +46,16 @@ export function EntryCardPage() {
   const { entryId = '' } = useParams<{ entryId: string }>();
   const { organizerEntries, setEntryStatus, tournaments } = useApp();
   const application = organizerEntries.find((a) => a.id === entryId);
-  const tournament = application ? tournaments.find((t) => t.id === application.tournamentId) : undefined;
+  const tournamentId = application?.tournamentId;
+  const [detail, setDetail] = useState<Tournament>();
+  const tournament = detail && detail.id === tournamentId ? detail : tournaments.find(t => t.id === tournamentId);
+  useEffect(() => {
+    let active = true;
+    if (tournamentId && application?.role === 'judge') {
+      void getOrganizerTournament(tournamentId).then(data => { if (active) setDetail(data); }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [tournamentId, application?.role]);
 
   if (!application) {
     return (
@@ -175,15 +187,15 @@ export function EntryCardPage() {
         </p>
       </Card>
 
-      {/* Кнопки статуса — по референсу O2a показываются и у подтверждённой заявки */}
-      <div className={styles.actions}>
+      {application.id.startsWith('usn-') && <Note variant="info">Статус этой заявки меняется в USN.</Note>}
+      {application.status === 'received' && !application.id.startsWith('usn-') && <div className={styles.actions}>
         <Button variant="greenSoft" onClick={() => void setEntryStatus(application.id, 'confirmed')}>
           Подтвердить
         </Button>
         <Button variant="dangerSoft" onClick={() => void setEntryStatus(application.id, 'rejected')}>
           Отклонить
         </Button>
-      </div>
+      </div>}
 
       <div className={styles.actions}>
         <Button variant="outline" to={`/organizer/competitions/${application.tournamentId}/entries`} arrowLeft>

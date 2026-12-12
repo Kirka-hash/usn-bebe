@@ -1,3 +1,6 @@
+from datetime import datetime
+
+from backend.registration.models import ScheduledGame
 from fastapi.testclient import TestClient
 
 from backend.api import routes
@@ -86,6 +89,12 @@ def test_review_tournament_from_live_registration_to_resolved_deficit(monkeypatc
         assert all(p["complete"] and p["proposal"]["reserve"] for p in result["plans"])
         assert all(item["confirmed_at"] for item in result["invitations"])
 
+        approval = f"{url}/review/approve"
+        assert client.post(approval, headers=headers, json={"revision": before["revision"]}).status_code == 409
+        assert client.post(approval, headers=headers, json={"revision": result["revision"]}).json() == {"approved": True}
+        assert client.get(f"{url}/review", headers=headers).json()["approved"]
+        assert len(client.get(f"{url}/review/approved", headers=headers).json()["plans"]) == 28
+
 
         removed = before["issues"][0]["suggestions"][-1]["id"]
         without_reserve = [
@@ -94,10 +103,10 @@ def test_review_tournament_from_live_registration_to_resolved_deficit(monkeypatc
             ]}) if entry.id == removed else entry
             for entry in store.list_applications(REVIEW_ID)
         ]
-        [issue] = review_state(without_reserve)["issues"]
+        [issue] = review_state(store.get_competition(REVIEW_ID), without_reserve)["issues"]
         assert (issue["game_id"], issue["needed"], issue["reserve_needed"]) == ("d28", 0, 1)
 
-def test_reserve_is_busy_in_overlapping_game_and_free_at_the_end(monkeypatch):
+def test_reserve_is_busy_in_overlapping_game_and_free_at_the_end():
     games = [
         {"id": "first", "title": "Первый", "start": "2030-03-21T06:00:00Z", "end": "2030-03-21T07:00:00Z", "block_id": "b1"},
         {"id": "overlap", "title": "Параллельный", "start": "2030-03-21T06:30:00Z", "end": "2030-03-21T07:00:00Z", "block_id": "b2"},
@@ -109,8 +118,18 @@ def test_reserve_is_busy_in_overlapping_game_and_free_at_the_end(monkeypatch):
         entry.model_copy(update={"availability_block_ids": ["b1"] if index < 10 else ["b2"]})
         for index, entry in enumerate(judges)
     ]
-    monkeypatch.setitem(SCENARIO, "games", games)
-    state = review_state(entries)
+    original = store.get_competition(REVIEW_ID)
+    blocks = [
+        block.model_copy(update={"start": datetime.fromisoformat(games[0]["start"]),
+                                 "end": datetime.fromisoformat(games[-1]["end"])})
+        for block in original.availability_blocks[:2]
+    ]
+    competition = original.model_copy(update={
+        "id": "other-competition", "review_demo": False,
+        "games": [ScheduledGame.model_validate(game) for game in games],
+        "availability_blocks": blocks,
+    })
+    state = review_state(competition, entries)
     first, overlap, after = [row["proposal"] for row in state["plans"]]
 
     assert first.reserve and first.complete

@@ -18,18 +18,19 @@ const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~\-]+@[a-z0-9.-]+\.[a-z0-9-]+$/i;
 export function LoginPage() {
   const navigate = useNavigate();
   const { login, loginDemo, tournaments } = useApp();
-  const review = tournaments.some(t => t.reviewDemo);
+  const review = import.meta.env.VITE_ENABLE_DEMO_LOGIN === '1' && tournaments.some(t => t.reviewDemo);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
+  const [channel, setChannel] = useState<'email' | 'log'>('email');
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   async function handleRequestCode() {
     if (!EMAIL_RE.test(email.trim())) { setFieldErrors({ email: 'Введите корректный email' }); return; }
     setSubmitting(true); setFormError(null); setFieldErrors({});
-    try { await api.requestCode(email.trim()); setCodeSent(true); }
+    try { const response = await api.requestCode(email.trim()); setChannel(response.channel); setCodeSent(true); }
     catch (err) { setFormError(err instanceof Error ? err.message : 'Не удалось отправить код'); }
     finally { setSubmitting(false); }
   }
@@ -88,14 +89,15 @@ export function LoginPage() {
         mark
         placeholder="name@mail.ru"
         value={email}
-        onChange={(value) => { setEmail(value); setCodeSent(false); }}
+        disabled={submitting}
+        onChange={(value) => { setEmail(value); setCodeSent(false); setCode(''); setFormError(null); }}
         error={fieldErrors.email}
       />
       {!codeSent ? (
         <Button onClick={handleRequestCode} disabled={submitting}>Отправить код на почту</Button>
       ) : (
         <>
-          <Note variant="info">Код отправлен на {email}. На демосервере письмо выводится в лог бэкенда.</Note>
+          <Note variant="info">{channel === 'log' ? 'Локальный режим. Код доступен в журнале бэкенда.' : 'Код отправлен на ' + email.trim() + '. Действует 10 минут.'}</Note>
           <Field label="Код из письма" name="code" autoComplete="one-time-code" mark
             value={code} onChange={setCode} error={fieldErrors.code} />
           <div className={styles.actions}>

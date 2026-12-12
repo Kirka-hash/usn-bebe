@@ -19,6 +19,7 @@ export function OrganizerLoginPage() {
   const { organizerLogin, organizerAuth } = useApp();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -76,7 +77,7 @@ export function OrganizerLoginPage() {
           <Field
             label="Пароль"
             name="org-password"
-            type="password"
+            type={showPassword ? 'text' : 'password'}
             autoComplete="current-password"
             mark
             placeholder="Пароль организатора"
@@ -84,6 +85,9 @@ export function OrganizerLoginPage() {
             onChange={setPassword}
             error={fieldErrors.password}
           />
+
+          <label><input type="checkbox" checked={showPassword}
+            onChange={event => setShowPassword(event.target.checked)} /> Показать пароль</label>
 
           {formError && <Note variant="err">{formError}</Note>}
 

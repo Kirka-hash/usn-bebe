@@ -38,22 +38,29 @@ const clock = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-dig
 interface IssueCardProps {
   issue: ReviewIssue;
   plan: ReviewPlan;
+  blockPlans: ReviewPlan[];
   invitations: ReviewInvitation[];
+  invitationOwner: string | undefined;
   tournamentName: string;
   busy: boolean;
   record: (gameId: string, candidateIds: string[]) => Promise<void>;
   confirm: (invitationId: string) => Promise<void>;
 }
 
-function IssueCard({ issue, plan, invitations, tournamentName, busy, record, confirm }: IssueCardProps) {
+function IssueCard({ issue, plan, blockPlans, invitations, invitationOwner, tournamentName, busy, record, confirm }: IssueCardProps) {
   const { organizerEntries } = useApp();
   const [omitted, setOmitted] = useState<string[]>([]);
   const start = dateTime.format(new Date(plan.start));
   const end = plan.end ? '–' + clock.format(new Date(plan.end)) : '';
   const time = start + end + ' UTC';
+  const blockTime = plan.block_start && plan.block_end
+    ? dateTime.format(new Date(plan.block_start)) + '–' + clock.format(new Date(plan.block_end)) + ' UTC'
+    : time;
   const [text, setText] = useState(
-    'Здравствуйте! Сможете ли вы судить поединок «' + plan.title + '» на турнире «' + tournamentName +
-    '» ' + time + '? Пожалуйста, подтвердите, что сможете участвовать.',
+    'Здравствуйте! Сможете ли вы судить на турнире «' + tournamentName +
+    '» в течение всего блока ' + blockTime + '? В блок входят: ' +
+    blockPlans.map(game => '«' + game.title + '»').join(', ') +
+    '. Пожалуйста, подтвердите доступность на весь блок. Если можете только на часть, напишите, в какое время.',
   );
   const [copyStatus, setCopyStatus] = useState('');
   const message = useRef<HTMLTextAreaElement>(null);
@@ -81,17 +88,32 @@ function IssueCard({ issue, plan, invitations, tournamentName, busy, record, con
     <div className={styles.actions}><CardText>{time}</CardText><Chip variant={status.variant}>{status.label}</Chip></div>
     {issue.needed > 0 && <CardText>Не хватает судей в составе: {issue.needed}.</CardText>}
     {issue.reserve_needed > 0 && <CardText>Не хватает судей в резерве: {issue.reserve_needed}.</CardText>}
+    {!!issue.unrated && <CardText>Доступны судьи без нужных оценок ({issue.unrated}). Добавьте оценки по коллегиям и пересчитайте состав.</CardText>}
 
-    {invitations.length > 0 && <ul className={styles.people}>
+    {(invitations.length > 0 || issue.suggestions.length > 0) && <>
+      <CardText><strong>Приглашение на весь блок · {blockTime}</strong></CardText>
+      <CardText>Поединки в блоке ({blockPlans.length}): {blockPlans.map(game => game.title).join(', ')}.</CardText>
+    </>}
+    {invitationOwner && invitationOwner !== plan.id &&
+      <CardText>Общее приглашение для этого блока — <a href={'#invitation-' + invitationOwner}>к приглашению</a>.</CardText>}
+    {invitationOwner === plan.id && <div id={'invitation-' + plan.id}>
+      {invitations.some(item => !item.confirmed_at) &&
+        <CardText>Отмечайте согласие, только если судья подтвердил весь блок. Сайт пересчитает составы поединков блока.</CardText>}
+      <ul className={styles.people}>
       {invitations.map(invitation => <li key={invitation.id} className={styles.person}>
-        <span>{judgeLabel(invitation.application_id, invitation.judge_id)} · {invitation.confirmed_at ? 'Согласие получено' : 'Ждём ответа'}</span>
+        <span>{judgeLabel(invitation.application_id, invitation.judge_id)} · {invitation.confirmed_at ? 'Весь блок подтверждён' : 'Ждём ответа на весь блок'}</span>
         {!invitation.confirmed_at && <Button variant="greenSoft" disabled={busy}
-          onClick={() => void confirm(invitation.id)}>Судья подтвердил</Button>}
+          onClick={() => void confirm(invitation.id)}>Судья подтвердил весь блок</Button>}
       </li>)}
-    </ul>}
+      </ul>
+    </div>}
 
     {issue.suggestions.length > 0 && <details className={styles.details}>
       <summary>Рекомендации и приглашение</summary>
+      {issue.remaining_if_confirmed && <CardText>
+        Если рекомендованные судьи подтвердят доступность, по этому поединку останется набрать
+        {' '}{issue.remaining_if_confirmed.needed} в состав и {issue.remaining_if_confirmed.reserve_needed} в резерв.
+      </CardText>}
       <ul className={styles.people}>
         {issue.suggestions.map(suggestion => <li className={styles.person} key={suggestion.id}>
           <input type="checkbox" aria-label={'Выбрать ' + suggestion.label} disabled={busy}
@@ -102,14 +124,14 @@ function IssueCard({ issue, plan, invitations, tournamentName, busy, record, con
           <div>
             {judgeLabel(suggestion.id, suggestion.label)}
             <p className={styles.reason}>
-              Свободен в это время по текущему распределению.
+              По текущему распределению свободен во время этого поединка. Доступность на блок нужно подтвердить.
               {suggestion.reserve ? ' Может подстраховать любую коллегию в общем резерве.'
                 : ' Коллегия «' + (COLLEGES[suggestion.collegium ?? ''] ?? 'состав') + '», оценка ' + suggestion.score + ' из 3.'}
             </p>
           </div>
         </li>)}
       </ul>
-      {!issue.can_resolve && <CardText>Этих кандидатов недостаточно, чтобы закрыть весь дефицит.</CardText>}
+      {!issue.can_resolve && <CardText>Для полного решения проверьте кандидатов и пересекающиеся поединки.</CardText>}
       <label className={styles.messageLabel}>Текст приглашения
         <textarea ref={message} rows={4} className={styles.message} value={text}
           onChange={event => { setText(event.target.value); setCopyStatus(''); }} />
@@ -117,34 +139,33 @@ function IssueCard({ issue, plan, invitations, tournamentName, busy, record, con
       <div className={styles.actions}>
         <Button variant="outline" disabled={!text.trim()} onClick={() => void copy()}>Скопировать текст</Button>
         <Button disabled={busy || !selected.length}
-          onClick={() => void record(plan.id, selected.map(item => item.id))}>Отметить отправку выбранным</Button>
+          onClick={() => void record(plan.id, selected.map(item => item.id))}>Отметить отправку на весь блок</Button>
       </div>
       <p className={styles.reason}>Отправьте сообщение сами, затем отметьте отправку.</p>
       {copyStatus && <p className={styles.reason} role="status">{copyStatus}</p>}
     </details>}
 
-    {issue.suggestions.length === 0 && !issue.pending_count &&
-      <CardText>Подходящих кандидатов по текущим заявкам нет. Слот требует ручного разбора.</CardText>}
+    {issue.suggestions.length === 0 && !issue.pending_count && !issue.unrated &&
+      <CardText>По текущим заявкам кандидатов для приглашения нет. Запросите дополнительную доступность у судей с нужными оценками.</CardText>}
   </Card>;
 }
 
-function ReviewIssues({ id, name, enabled }: { id: string; name?: string; enabled: boolean }) {
+function ReviewIssues({ id, name }: { id: string; name?: string }) {
   const { refresh } = useApp();
   const [review, setReview] = useState<ReviewState | null>(null);
-  const [loading, setLoading] = useState(enabled);
+  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<IssueFilter>('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
-    if (!enabled) return;
     let active = true;
     void getReview(id).then(data => { if (active) setReview(data); })
       .catch(() => { if (active) setError('Не удалось загрузить проблемные поединки.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [id, enabled]);
+  }, [id]);
 
   async function record(gameId: string, candidateIds: string[]) {
     setBusy(true);
@@ -152,7 +173,7 @@ function ReviewIssues({ id, name, enabled }: { id: string; name?: string; enable
     setFeedback('');
     try {
       setReview(await recordReviewInvitations(id, gameId, candidateIds));
-      setFeedback('Отправка отмечена. Ждём ответа судей.');
+      setFeedback('Отправка приглашения на весь блок отмечена. Ждём ответа судей.');
       if (filter === 'assistant' || filter === 'manual') setFilter('pending');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Не удалось отметить отправку.');
@@ -167,11 +188,11 @@ function ReviewIssues({ id, name, enabled }: { id: string; name?: string; enable
     setFeedback('');
     try {
       setReview(await confirmReviewInvitation(id, invitationId));
-      setFeedback('Согласие отмечено. Состав пересчитан.');
+      setFeedback('Согласие на весь блок отмечено. Составы пересчитаны.');
       try {
         await refresh();
       } catch {
-        setFeedback('Согласие отмечено. Состав пересчитан. Список заявок обновится при следующей загрузке.');
+        setFeedback('Согласие на весь блок отмечено. Составы пересчитаны. Список заявок обновится при следующей загрузке.');
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Не удалось отметить согласие.');
@@ -194,8 +215,9 @@ function ReviewIssues({ id, name, enabled }: { id: string; name?: string; enable
     {feedback && <Note variant="success">{feedback}</Note>}
     {loading && <Note variant="info">Загружаем проблемные поединки…</Note>}
     {!loading && !review && !error && <Note variant="info">Данные для разбора по этому турниру пока недоступны.</Note>}
+    {!!review?.unplanned_games?.length && <Note variant="warn">Поединков без однозначного блока доступности: {review.unplanned_games.length}.</Note>}
     {review && (review.issues.length === 0
-      ? <Note variant="success">Дефицита нет. Составы и резерв по всем поединкам укомплектованы.</Note>
+      ? <Note variant={review.plans.length && !review.unplanned_games?.length ? 'success' : 'info'}>{review.plans.length ? 'По рассчитанным поединкам дефицита нет.' : 'Нет поединков с данными для расчёта.'}</Note>
       : <>
         <div className={styles.actions}>
           <label>Показать <select className={styles.filter} aria-label="Фильтр проблемных поединков" value={filter}
@@ -204,9 +226,17 @@ function ReviewIssues({ id, name, enabled }: { id: string; name?: string; enable
           </select></label>
         </div>
         {issues.length === 0 && <Note variant="info">Под этот фильтр ничего не попало.</Note>}
-        {issues.map(({ issue, plan }) => <IssueCard key={plan.id} issue={issue} plan={plan}
-          invitations={(review.invitations ?? []).filter(item => item.block_id === issue.block_id)}
-          tournamentName={name ?? id} busy={busy} record={record} confirm={confirm} />)}
+        {issues.map(({ issue, plan }) => {
+          const invitations = (review.invitations ?? []).filter(item => item.block_id === issue.block_id);
+          const invitationOwner = invitations.length
+            ? issues.find(row => row.issue.block_id === issue.block_id)?.plan.id
+            : undefined;
+          const blockPlans = review.plans.filter(game => game.block_id === issue.block_id)
+            .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+          return <IssueCard key={plan.id} issue={issue} plan={plan} blockPlans={blockPlans}
+            invitations={invitations} invitationOwner={invitationOwner}
+            tournamentName={name ?? id} busy={busy} record={record} confirm={confirm} />;
+        })}
       </>)}
   </Screen>;
 }
@@ -215,5 +245,5 @@ export function IssuesPage() {
   const { id = '' } = useParams();
   const { tournaments } = useApp();
   const tournament = tournaments.find(item => item.id === id);
-  return <ReviewIssues key={id} id={id} name={tournament?.name} enabled={Boolean(tournament?.reviewDemo)} />;
+  return <ReviewIssues key={id} id={id} name={tournament?.name} />;
 }

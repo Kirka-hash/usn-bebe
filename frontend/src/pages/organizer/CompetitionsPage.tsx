@@ -7,6 +7,7 @@ import { Note } from '@/components/ui/Note';
 import { ROLE_LABELS } from '@/data/mock';
 import type { Tournament } from '@/types';
 import { useApp } from '@/state/AppContext';
+import { importOrganizerArchive } from '@/services/api';
 import styles from './CompetitionsPage.module.css';
 
 const FORMAT_LABELS: Record<Tournament['format'], string> = {
@@ -21,7 +22,30 @@ const FORMAT_LABELS: Record<Tournament['format'], string> = {
  * Создание нового турнира — форма «Новый турнир» в приложении.
  */
 export function CompetitionsPage() {
-  const { tournaments, organizerLogout, organizerEntries } = useApp();
+  const { tournaments, organizerLogout, organizerEntries, refresh } = useApp();
+  const navigate = useNavigate();
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState('');
+
+  async function importArchive(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const file = fields.get('archive');
+    if (!(file instanceof File) || !file.size) return;
+    setImportError('');
+    setImporting(true);
+    try {
+      const result = await importOrganizerArchive(file, String(fields.get('schedule')).trim(),
+        String(fields.get('answers')).trim(), String(fields.get('panel')), String(fields.get('reserve')),
+        String(fields.get('expressReserve')));
+      await refresh();
+      navigate('/organizer/competitions/' + result.competition_id + '/availability');
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : 'Не удалось загрузить архив.');
+    } finally {
+      setImporting(false);
+    }
+  }
 
   const columns: ReadonlyArray<DataTableColumn<Tournament>> = [
     { key: 'name', title: 'Соревнование', width: 300, render: (t) => t.name },
@@ -85,9 +109,27 @@ export function CompetitionsPage() {
 
       <Note variant="info">Соревнования создаются в системе USN. Здесь отображаются данные нашего API.</Note>
 
+      <details className={styles.importArchive}>
+        <summary>Тест на обезличенном архиве Excel</summary>
+        <form onSubmit={event => void importArchive(event)}>
+          <label>Архив Excel <input name="archive" type="file" accept=".xlsx" required /></label>
+          <label>Лист расписания <input name="schedule" maxLength={31} required /></label>
+          <label>Лист ответов судей <input name="answers" maxLength={31} placeholder="Пусто для просмотра расписания" /></label>
+          <label>Судей в составе <select name="panel" defaultValue="9">
+            <option value="9">9</option><option value="7">7</option><option value="5">5</option>
+          </select></label>
+          <label>Судей в резерве <input name="reserve" type="number" min="0" defaultValue="3" required /></label>
+          <label>Резерв экспресса в смешанном турнире <input name="expressReserve" type="number" min="0" defaultValue="1" required /></label>
+          <Button type="submit" disabled={importing}>{importing ? 'Загружаем…' : 'Загрузить и открыть'}</Button>
+        </form>
+        {importError && <Note variant="err">{importError}</Note>}
+      </details>
+
       <DataTable columns={columns} rows={tournaments} rowKey={(t) => t.id} caption="Список соревнований" />
 
       {tournaments.length === 0 && <Note variant="info">Соревнований пока нет.</Note>}
     </Screen>
   );
 }
+import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';

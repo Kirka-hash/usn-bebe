@@ -9,6 +9,7 @@ interface FieldProps {
   onChange: (value: string) => void;
   placeholder?: string;
   required?: boolean;
+  disabled?: boolean;
   /** Звёздочка в подписи, как в прототипе */
   mark?: boolean;
   error?: string;
@@ -24,6 +25,7 @@ export function Field({
   onChange,
   placeholder,
   required,
+  disabled,
   mark,
   error,
   type = 'text',
@@ -44,6 +46,7 @@ export function Field({
         value={value}
         placeholder={placeholder}
         required={required}
+        disabled={disabled}
         autoComplete={autoComplete}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? `${id}-error` : undefined}

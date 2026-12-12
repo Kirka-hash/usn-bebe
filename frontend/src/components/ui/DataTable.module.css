@@ -30,8 +30,8 @@ tbody td {
   white-space: nowrap;
 }
 
-tbody tr:last-child td {
-  height: 100%;
+tbody tr + tr td {
+  border-top: 1px solid var(--color-border);
 }
 
 .chipCell {

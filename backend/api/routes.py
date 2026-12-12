@@ -3,19 +3,25 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+import json
+from hashlib import sha256
+from io import BytesIO
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from backend.integrations.usn.client import MockUSNClient
+from backend.integrations.usn.client import LocalApplicationStore, MockUSNClient
+from backend.notifications.service import NotificationDeliveryError, LogNotificationService
 from backend.judging.availability import availability_map
 from backend.judging.collegia import JudgeCandidate, propose_panel
 from backend.ai_advisor.explainer import deficit_options, explain
-from backend.registration.models import ApplicationIn, ApplicationStatus, Profile, Role
+from backend.registration.models import ApplicationIn, ApplicationStatus, Competition, Profile, Role
 from backend.registration.rules import RuleViolation, role_unavailable_reason
 
+from .auth import CodeRequestCooldown
 from .deps import auth, organizer_auth, registration, usn
 
 router = APIRouter()
@@ -46,15 +52,23 @@ class CodeIn(EmailIn):
 def request_code(body: EmailIn):
     if body.email.strip().lower().endswith(DEMO_EMAIL_SUFFIX):
         raise HTTPException(400, "Для демопрофиля используйте вход без кода")
-    auth.request_code(body.email)
-    return {"sent": True}
+    try:
+        auth.request_code(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, "Введите корректный email") from exc
+    except NotificationDeliveryError as exc:
+        raise HTTPException(503, "Не удалось отправить код. Попробуйте позже.") from exc
+    except CodeRequestCooldown as exc:
+        raise HTTPException(429, "Подождите минуту перед повторным запросом кода.") from exc
+    channel = "log" if isinstance(auth.notifier, LogNotificationService) else "email"
+    return {"sent": True, "channel": channel}
 
 
 @router.post("/auth/verify")
 def verify(body: CodeIn):
     token = auth.verify(body.email, body.code)
     if not token:
-        raise HTTPException(401, "Неверный код")
+        raise HTTPException(401, "Код неверный или больше не действует. При необходимости запросите новый.")
     return {"token": token, "user_id": auth.user_id(body.email)}
 
 
@@ -119,6 +133,12 @@ def competitions():
 @router.get("/competitions/{competition_id}")
 def competition(competition_id: str):
     """U3: карточка турнира (формат, сроки по ролям, блоки доступности судей)."""
+    if competition_id in usn.archives:
+        raise HTTPException(404, "Соревнование не найдено")
+    return get_competition(competition_id)
+
+
+def get_competition(competition_id: str):
     try:
         return usn.get_competition(competition_id)
     except KeyError:
@@ -248,13 +268,50 @@ def organizer_logout(token: str = Depends(organizer_session)):
     return {"ok": True}
 
 
+@organizer.get("/competitions")
+def organizer_competitions():
+    return usn.list_competitions()
+
+
+@organizer.post("/archives")
+async def organizer_import_archive(
+    request: Request, schedule: str, answers: str, panel_size: int = 9, reserve: int = 0, express_reserve: int = 1,
+):
+    from backend.integrations.usn.archive import load_archive
+
+    contents = BytesIO()
+    async for chunk in request.stream():
+        if contents.tell() + len(chunk) > 8 * 1024 * 1024:
+            raise HTTPException(413, "Архив должен весить не больше 8 МБ.")
+        contents.write(chunk)
+    contents.seek(0)
+
+    def import_archive():
+        comp, applications = load_archive(contents, schedule, answers, panel_size, reserve,
+                                          express_reserve=express_reserve)
+        usn.add_archive(comp, applications)
+        return {"competition_id": comp.id}
+
+    try:
+        return await run_in_threadpool(import_archive)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @organizer.get("/competitions/{competition_id}/applications")
 def org_applications(competition_id: str):
-    return usn.list_applications(competition_id)
+    return [*usn.list_applications(competition_id), *usn.list_external_applications(competition_id)]
+
+
+@organizer.get("/competitions/{competition_id}")
+def organizer_competition(competition_id: str):
+    return get_competition(competition_id)
 
 
 @organizer.post("/applications/{application_id}/status")
 def org_set_status(application_id: str, status: ApplicationStatus):
+    if application_id.startswith("usn-"):
+        raise HTTPException(409, "Измените статус этой заявки в USN.")
     try:
         return registration.set_status(application_id, status)
     except RuleViolation as e:
@@ -263,35 +320,70 @@ def org_set_status(application_id: str, status: ApplicationStatus):
 
 @organizer.get("/competitions/{competition_id}/availability")
 def org_availability(competition_id: str, panel_size: int = 9, reserve: int = 3):
-    comp = competition(competition_id)
-    return availability_map(comp, usn.list_applications(competition_id), panel_size, reserve)
+    comp = get_competition(competition_id)
+    return availability_map(comp, org_applications(competition_id), panel_size, reserve)
 
 
-def require_review(competition_id: str) -> MockUSNClient:
-    from backend.config import settings
-    from backend.judging.review import REVIEW_ID
-
-    if not (settings.review_demo and settings.usn_mode == "mock" and competition_id == REVIEW_ID
-            and isinstance(usn, MockUSNClient)):
-        raise HTTPException(404, "Демо показа не включено")
-    return usn
-
-
-def build_review(store: MockUSNClient, competition_id: str):
+def build_review(store: LocalApplicationStore, comp: Competition):
     from backend.judging.review import review_state
 
-    result = review_state(store.list_applications(competition_id), tuple(store.review_invitations.values()))
+    entries = [*store.list_applications(comp.id), *store.list_external_applications(comp.id)]
+    entry_ids = {entry.id for entry in entries}
+    invitations = tuple(item for item in store.review_invitations.values() if item.application_id in entry_ids)
+    result = review_state(comp, entries, invitations)
+    snapshot = panel_snapshot(result)
+    result["revision"] = snapshot_revision(snapshot)
+    approved = store.approved_panels.get(comp.id)
+    result["approved"] = approved is not None and snapshot_revision(approved) == result["revision"]
     result["judge_registration_open"] = role_unavailable_reason(
-        store.get_competition(competition_id), Role.VOTER, set(), datetime.now(timezone.utc)
+        comp, Role.VOTER, set(), datetime.now(timezone.utc)
     ) is None
     return result
 
 
+def panel_snapshot(review):
+    return json.dumps([
+        {"id": plan["id"], "title": plan["title"], "start": plan["start"], "end": plan["end"],
+         "proposal": plan["proposal"].model_dump(mode="json")}
+        for plan in review["plans"]
+    ], sort_keys=True, ensure_ascii=False)
+
+
+def snapshot_revision(snapshot: str) -> str:
+    return sha256(snapshot.encode()).hexdigest()
+
+
+class PanelApproval(BaseModel):
+    revision: str
+
+
+@organizer.post("/competitions/{competition_id}/review/approve")
+def approve_review(competition_id: str, body: PanelApproval):
+    comp = get_competition(competition_id)
+    with usn.review_lock:
+        state = build_review(usn, comp)
+        if state["revision"] != body.revision:
+            raise HTTPException(409, "Состав изменился. Пересчитайте предложение.")
+        if not state["plans"] or state["issues"] or state["unplanned_games"]:
+            raise HTTPException(409, "Сначала закройте дефицит и проверьте расписание.")
+        usn.save_approved_panel(comp.id, panel_snapshot(state))
+        return {"approved": True}
+
+
+@organizer.get("/competitions/{competition_id}/review/approved")
+def approved_review(competition_id: str):
+    snapshot = usn.approved_panels.get(competition_id)
+    if snapshot is None:
+        raise HTTPException(404, "Утверждённый состав ещё не сохранён.")
+    return {"plans": json.loads(snapshot)}
+
+
 @organizer.get("/competitions/{competition_id}/review")
 def org_review(competition_id: str):
-    store = require_review(competition_id)
+    comp = get_competition(competition_id)
+    store = usn
     with store.review_lock:
-        return build_review(store, competition_id)
+        return build_review(store, comp)
 
 
 class SentInvitations(BaseModel):
@@ -302,15 +394,17 @@ class SentInvitations(BaseModel):
 def org_record_sent_invitations(competition_id: str, game_id: str, body: SentInvitations):
     from backend.judging.invitations import ReviewInvitation
 
-    store = require_review(competition_id)
+    comp = get_competition(competition_id)
+    store = usn
     with store.review_lock:
-        state = build_review(store, competition_id)
+        state = build_review(store, comp)
         plan = next((item for item in state["plans"] if item["id"] == game_id), None)
         if plan is None:
             raise HTTPException(404, "Поединок не найден")
 
+        entry_ids = set(state["judges"].values())
         already_sent = {item.application_id for item in store.review_invitations.values()
-                        if item.block_id == plan["block_id"] and item.confirmed_at is None}
+                        if item.application_id in entry_ids and item.block_id == plan["block_id"] and item.confirmed_at is None}
         fresh_ids = set(body.candidate_ids) - already_sent
         if not fresh_ids:
             return state
@@ -321,40 +415,51 @@ def org_record_sent_invitations(competition_id: str, game_id: str, body: SentInv
             raise HTTPException(409, "Подбор изменился. Обновите рекомендации и проверьте список судей.")
 
         now = datetime.now(timezone.utc)
+        invitations = []
         for candidate_id, suggestion in recommended.items():
             if candidate_id in fresh_ids:
                 invitation_id = uuid4().hex
-                store.review_invitations[invitation_id] = ReviewInvitation(
+                invitations.append(ReviewInvitation(
                     invitation_id, game_id, plan["block_id"], candidate_id, suggestion["label"], now,
-                )
-        return build_review(store, competition_id)
+                ))
+        store.save_invitations(invitations)
+        return build_review(store, comp)
 
 
 @organizer.post("/competitions/{competition_id}/review/invitations/{invitation_id}/confirm")
 def org_confirm_invitation(competition_id: str, invitation_id: str):
-    store = require_review(competition_id)
+    comp = get_competition(competition_id)
+    store = usn
     with store.review_lock:
         invitation = store.review_invitations.get(invitation_id)
         if invitation is None:
             raise HTTPException(404, "Приглашение не найдено")
-        if invitation.confirmed_at is not None:
-            return build_review(store, competition_id)
 
         application = store.get_application(invitation.application_id)
-        slot_exists = any(block.id == invitation.block_id
-                          for block in store.get_competition(competition_id).availability_blocks)
+        if application is None:
+            application = next((entry for entry in store.list_external_applications(comp.id)
+                                if entry.id == invitation.application_id), None)
+        if application is None or application.competition_id != competition_id:
+            raise HTTPException(404, "Приглашение не найдено")
+        if invitation.confirmed_at is not None:
+            return build_review(store, comp)
+        from backend.judging.review import review_games
+
+        slot_exists = any(game.id == invitation.game_id and game.block_id == invitation.block_id
+                          for game in review_games(comp))
         if (application is None or application.competition_id != competition_id or application.role != Role.VOTER
                 or application.status != ApplicationStatus.CONFIRMED or not slot_exists):
             raise HTTPException(409, "Заявка судьи или временной слот изменились. Проверьте приглашение.")
 
         now = datetime.now(timezone.utc)
-        if invitation.block_id not in application.availability_block_ids:
-            store.save_application(application.model_copy(update={
+        updated = None
+        if not application.id.startswith("usn-") and invitation.block_id not in application.availability_block_ids:
+            updated = application.model_copy(update={
                 "availability_block_ids": [*application.availability_block_ids, invitation.block_id],
                 "updated_at": now,
-            }))
-        store.review_invitations[invitation_id] = replace(invitation, confirmed_at=now)
-        return build_review(store, competition_id)
+            })
+        store.save_invitations([replace(invitation, confirmed_at=now)], updated)
+        return build_review(store, comp)
 
 
 class PanelRequest(BaseModel):

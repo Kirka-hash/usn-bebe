@@ -21,7 +21,7 @@ try {
   await page.waitForURL(/\/login\?next=/);
   await page.getByRole('textbox', { name: 'Email' }).fill('smoke@example.com');
   await page.getByRole('button', { name: 'Отправить код на почту' }).click();
-  await page.getByText('Код отправлен на').waitFor();
+  await page.getByText(/Код отправлен на|Код доступен в журнале бэкенда/).waitFor();
   if (errors.length) throw new Error(`Ошибки браузера: ${errors.join('; ')}`);
   console.log('UI smoke: маршруты, адаптивность, вход и FastAPI-запрос кода — OK');
 } finally {

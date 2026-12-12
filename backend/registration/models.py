@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -45,8 +46,8 @@ class AvailabilityBlock(BaseModel):
     end: datetime
     title: str
     parallel_duels: int | None = None
-    panel_size: int | None = None
-    reserve: int | None = None
+    panel_size: Literal[5, 7, 9] | None = None
+    reserve: int | None = Field(default=None, ge=0)
     max_voters: int | None = Field(default=None, ge=0)
     assigned: int | None = Field(default=None, ge=0)
     available: int | None = Field(default=None, ge=0)
@@ -57,6 +58,10 @@ class ScheduledGame(BaseModel):
     start: datetime
     end: datetime | None = None
     title: str | None = None
+    block_id: str | None = None
+    panel_size: Literal[5, 7, 9] | None = None
+    reserve: int | None = Field(default=None, ge=0)
+    player_clubs: set[str] = Field(default_factory=set)
 
 
 class Competition(BaseModel):
