@@ -9,7 +9,7 @@ import { confirmReviewInvitation, getReview, recordReviewInvitations } from '@/s
 import type { ReviewInvitation, ReviewIssue, ReviewPlan, ReviewState } from '@/services/api';
 import { useApp } from '@/state/AppContext';
 import { OrganizerTabs } from './OrganizerTabs';
-import { coverageStatus } from './coverageStatus';
+import { coverageStatus, PRIORITY } from './coverageStatus';
 import { participantName } from './entryNames';
 import styles from './IssuesPage.module.css';
 
@@ -22,7 +22,6 @@ const FILTERS = [
 
 type IssueFilter = (typeof FILTERS)[number][0];
 
-const PRIORITY = { manual: 0, assistant: 1, pending: 2, ok: 3 };
 const COLLEGES: Record<string, string> = {
   hiring: 'Нанимающиеся',
   sending: 'Отправляющие',
@@ -206,7 +205,7 @@ function ReviewIssues({ id, name }: { id: string; name?: string }) {
     const plan = plans.get(issue.game_id);
     const status = coverageStatus(issue);
     return plan && (filter === 'all' || filter === status.kind) ? [{ issue, plan, status }] : [];
-  }).sort((a, b) => PRIORITY[a.status.kind] - PRIORITY[b.status.kind] || a.plan.start.localeCompare(b.plan.start));
+  }).sort((a, b) => PRIORITY[a.status.kind] - PRIORITY[b.status.kind] || Date.parse(a.plan.start) - Date.parse(b.plan.start));
 
   return <Screen>
     <ScreenHeader code="O5" title="Проблемные поединки" subtitle={name} />
