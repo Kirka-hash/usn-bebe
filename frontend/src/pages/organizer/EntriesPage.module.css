@@ -50,12 +50,21 @@
   text-underline-offset: 2px;
 }
 
+.summary {
+  display: block;
+  white-space: normal;
+  min-width: 150px;
+  line-height: 1.5;
+}
+
 .cellChips {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--gap-row);
+  flex-wrap: nowrap;
+  gap: 6px;
 }
+
+.cellChips > * { white-space: nowrap; padding-inline: 9px; }
 
 .dismiss {
   position: absolute;

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ROLE_LABELS, STATUS_LABELS } from '@/data/mock';
+import { compareEntries, judgeSummary } from './entrySummary';
+import { COLLEGE_SHORT, ROLE_LABELS, STATUS_LABELS } from '@/data/mock';
 import type { Application, Role } from '@/types';
 import { Screen, ScreenHeader } from '@/components/ui/Screen';
 import { Button } from '@/components/ui/Button';
@@ -60,7 +61,7 @@ export function EntriesPage() {
       (statusFilter === 'all' || app.status === statusFilter));
     if (!visibleApps.length || !searchText.includes(query.trim().toLowerCase())) return [];
     return [{ key, name, apps, visibleApps }];
-  });
+  }).sort(compareEntries);
 
   const pending = (row: EntryRow) => row.visibleApps.filter(app => app.status === 'received' && !app.id.startsWith('usn-'));
   const visiblePending = filtered.flatMap(pending);
@@ -90,7 +91,7 @@ export function EntriesPage() {
     }
   }
 
-  function links(row: EntryRow): string {
+  function links(row: EntryRow) {
     const second = row.apps.find(app => app.role === 'second');
     if (second) {
       const names = advisedPlayerNames(second, entries);
@@ -104,7 +105,7 @@ export function EntriesPage() {
       return player.partnerId ? 'Напарник: ' + player.partnerId : player.note ?? 'Напарник не указан';
     }
     const judge = row.apps.find(app => app.role === 'judge');
-    return judge ? (judge.availabilityBlockIds.length ? 'Доступность в карточке' : 'Доступность не указана') : '—';
+    return judge ? <span className={styles.summary}>{judgeSummary(judge, COLLEGE_SHORT)}</span> : '—';
   }
 
   const columns: DataTableColumn<EntryRow>[] = [
@@ -143,7 +144,7 @@ export function EntriesPage() {
       )),
     },
     {
-      key: 'actions', title: 'Действия', width: 260,
+      key: 'actions', title: 'Действия', width: 380,
       render: row => <span className={styles.cellChips} role="group" aria-label={'Действия по заявке: ' + row.name}>
         {row.visibleApps.some(app => app.id.startsWith('usn-')) && <small>Статус меняется в USN</small>}
         {pending(row).length > 0 && <>
