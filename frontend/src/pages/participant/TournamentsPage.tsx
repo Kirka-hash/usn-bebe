@@ -59,6 +59,7 @@ export function TournamentsPage() {
       <ScreenHeader code="U1" title="Турниры" />
       <div className={styles.page}>
         <p className={styles.pageTitle}>USN · Чемпионат 2026</p>
+        <p className={styles.meta}>Регистрация на турниры и координация работы судей. Коды входа по email отправляет USN Login Mail.</p>
         <Button variant="outline" to={api.isSignedIn() ? "/my-tournaments" : "/login"} arrow>
           {api.isSignedIn() ? 'Мои турниры' : 'Войти'}
         </Button>

@@ -39,6 +39,7 @@ export function SiteLayout() {
       </div>
       <footer className={`${styles.footer} ${organizerDashboard ? styles.wide : styles.compact}`}>
         <a href="https://competition.usnexpert.com/tournaments">© Universal School of Negotiations</a>
+        <p><NavLink to="/privacy">Политика конфиденциальности</NavLink> · <NavLink to="/terms">Условия использования</NavLink></p>
         <p>Материалы школы защищены авторским правом. Использование допускается с разрешения школы и указанием автора и редактора.</p>
       </footer>
     </div>

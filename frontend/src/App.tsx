@@ -7,6 +7,7 @@ import { RequireOrganizer } from '@/layouts/RequireOrganizer';
 import { RequireParticipant } from '@/layouts/RequireParticipant';
 import { TournamentsPage } from '@/pages/participant/TournamentsPage';
 import { LoginPage } from '@/pages/participant/LoginPage';
+import { DemoTermsPage, PrivacyPage } from '@/pages/participant/PolicyPages';
 import { ProfilePage } from '@/pages/participant/ProfilePage';
 import { TournamentPage } from '@/pages/participant/TournamentPage';
 import { RoleSelectPage } from '@/pages/participant/RoleSelectPage';
@@ -37,6 +38,8 @@ export default function App() {
             <Route element={<ParticipantLayout />}>
               <Route path="/" element={<TournamentsPage />} />
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
+              <Route path="/terms" element={<DemoTermsPage />} />
               <Route path="/organizer/login" element={<OrganizerLoginPage />} />
               <Route path="/tournament/:id" element={<TournamentPage />} />
               <Route element={<RequireParticipant />}>
